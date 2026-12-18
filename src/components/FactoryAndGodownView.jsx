@@ -221,7 +221,14 @@ export function FactoryAndGodownView({
       refPrefix: c.ref_prefix || c.refPrefix || 'DISP-FG',
       salesExecutive: c.sales_executive || '',
       vehicleNo: c.vehicle_no || '',
-      vanId: c.van_id || ''
+      vanId: c.van_id || '',
+      // Carried through so the Channel & Van editor shows (and re-saves) the stored values
+      // instead of blank defaults, and so it can detect edits made on another device.
+      contact_phone: c.contact_phone || '',
+      dispatch_limit_boxes: Number(c.dispatch_limit_boxes || 0),
+      notes: c.notes || '',
+      is_active: c.is_active === 0 || c.is_active === false ? 0 : 1,
+      updated_at: c.updated_at || ''
     }));
   }, [fgChannelOptions]);
 

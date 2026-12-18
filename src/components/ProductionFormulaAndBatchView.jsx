@@ -496,6 +496,8 @@ export default function ProductionFormulaAndBatchView({
   // =========================================================================
   const [builderMode, setBuilderMode] = useState('Auto-Generated');
   const [editingFormulaId, setEditingFormulaId] = useState(null);
+  // updated_at of the formula as loaded: the server refuses the save if someone else changed it since
+  const [editingFormulaVersion, setEditingFormulaVersion] = useState('');
   const [selectedProductName, setSelectedProductName] = useState('Nygra Plus Matic Liquid 5kg');
   const [autoTargetQty, setAutoTargetQty] = useState(500);
   const [autoGrade, setAutoGrade] = useState('Standard Commercial');
@@ -577,6 +579,7 @@ export default function ProductionFormulaAndBatchView({
       savedFormulas.find((f) => normKey(f.product_name) === normKey(profile.product_name));
 
     setEditingFormulaId(existingFormula?.id || null);
+    setEditingFormulaVersion(existingFormula?.updated_at || '');
     setBuilderMode('Master-Synced');
     setSelectedProductName(profile.product_name);
     setFormulaDraft({
@@ -605,6 +608,7 @@ export default function ProductionFormulaAndBatchView({
     const generated = generateSmartFormulaForProduct(selectedProductObj, autoTargetQty, autoGrade, inventory);
     setBuilderMode('Auto-Generated');
     setEditingFormulaId(null);
+    setEditingFormulaVersion('');
     setFormulaDraft(generated);
     showToast(`Auto-generated ${autoGrade} formula with live godown prices for ${selectedProductObj.name}!`);
   };
@@ -614,6 +618,7 @@ export default function ProductionFormulaAndBatchView({
     const firstPack = inventory.packList[0] || { name: '28 MM Inner Cap', category: 'Caps', uom: 'NOS', unitPrice: 1.05 };
     setBuilderMode('Manual Entry');
     setEditingFormulaId(null);
+    setEditingFormulaVersion('');
     setFormulaDraft({
       bom_code: `BOM-MAN-${Math.floor(100 + Math.random() * 900)}`,
       formula_name: `${selectedProductObj.name} Custom Manual Formula`,
@@ -773,8 +778,9 @@ export default function ProductionFormulaAndBatchView({
       if (editingFormulaId) {
         const res = await apiFetch(`/api/production-formulas/${editingFormulaId}`, {
           method: 'PUT',
-          body: payload
+          body: editingFormulaVersion ? { ...payload, expected_updated_at: editingFormulaVersion } : payload
         });
+        setEditingFormulaVersion(res.updated_at || '');
         showToast(
           `Updated ${formulaDraft.bom_code} & auto-synced to Brand & Product Master (${res.synced_profile_id || 'linked'})!`
         );
@@ -784,6 +790,7 @@ export default function ProductionFormulaAndBatchView({
           body: payload
         });
         setEditingFormulaId(res.id);
+        setEditingFormulaVersion('');
         showToast(
           `Saved ${res.bom_code} & auto-synced to Brand & Product Master (${res.synced_profile_id || 'linked'}) + FG Catalog!`
         );
@@ -798,6 +805,7 @@ export default function ProductionFormulaAndBatchView({
 
   const handleEditSavedFormula = (f) => {
     setEditingFormulaId(f.id);
+    setEditingFormulaVersion(f.updated_at || '');
     setBuilderMode(f.creation_mode || 'Manual Entry');
     setSelectedProductName(f.product_name);
     setFormulaDraft({

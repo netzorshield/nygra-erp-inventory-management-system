@@ -336,6 +336,8 @@ export function PackingMaterialsReorderView({
     setEditModal({
       open: true,
       id: log.id,
+      // Version the editor loaded: the server refuses the save if someone else changed it since.
+      updated_at: log.updated_at || '',
       item_name: log.item_name,
       category: matched?.category || log.category || 'Packing Material',
       requested_qty: String(Number(log.requested_qty || 0) > 0 ? log.requested_qty : getDefaultPackingRequestedQty(matched || { stock: log.current_qty })),
@@ -376,7 +378,8 @@ export function PackingMaterialsReorderView({
           uom: editModal.uom,
           current_qty: editModal.current_qty,
           stock_status: editModal.stock_status,
-          notes: editModal.notes
+          notes: editModal.notes,
+          ...(editModal.updated_at ? { expected_updated_at: editModal.updated_at } : {})
         }
       });
 

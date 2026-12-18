@@ -326,6 +326,7 @@ export function PurchaseManagerRequestsView({
         },
         body: {
           status: nextStatus,
+          ...(req.updated_at ? { expected_updated_at: req.updated_at } : {}),
           reviewed_by_id: currentUser?.id || 'USR-18',
           reviewed_by_name: currentUser?.full_name || 'Nikhil Menon',
           reviewed_by_role: currentUser?.role_title || 'Purchase Manager'

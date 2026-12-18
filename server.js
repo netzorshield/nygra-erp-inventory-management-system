@@ -266,6 +266,18 @@ function assertRecordNotStale(existing, body) {
   }
 }
 
+// Non-throwing form for plain route handlers: true when the client sent the version it
+// loaded and the record has been saved by someone else since.
+function isStaleEdit(existing, body) {
+  const expected = body?.expected_updated_at;
+  if (expected === undefined || expected === null || expected === '' || !existing) return false;
+  return String(existing.updated_at || '') !== String(expected);
+}
+
+function sendStaleRecord(res) {
+  return res.status(409).json({ success: false, error: new RecordConflictError().message, code: 'STALE_RECORD' });
+}
+
 function genUniqueId(prefix) {
   return `${prefix}-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 }
@@ -5252,7 +5264,8 @@ app.get('/api/bootstrap', (req, res) => {
     paymentTerms: v.payment_terms || '30 Days Net',
     status: v.status || 'Approved',
     rating: Number(v.rating || 4.8),
-    notes: v.notes || ''
+    notes: v.notes || '',
+    updated_at: v.updated_at || ''
   }));
   const ingredientPurchaseRequests = db
     .prepare('SELECT * FROM ingredient_purchase_requests ORDER BY created_at DESC, id DESC')
@@ -5277,7 +5290,8 @@ app.get('/api/bootstrap', (req, res) => {
     paymentTerms: v.payment_terms || '30 Days Net',
     status: v.status || 'Approved',
     rating: Number(v.rating || 4.8),
-    notes: v.notes || ''
+    notes: v.notes || '',
+    updated_at: v.updated_at || ''
   }));
   const packagingBomKits = db.prepare('SELECT * FROM packaging_bom_kits ORDER BY brand ASC, product_name ASC').all().map((row) => {
     try {
@@ -5499,10 +5513,11 @@ app.put('/api/fg-channel-options/:id', (req, res) => {
   const { id } = req.params;
   const b = req.body || {};
   const existing = db.prepare('SELECT * FROM fg_channel_options WHERE id = ?').get(id);
+  if (isStaleEdit(existing, req.body)) return sendStaleRecord(res);
   if (!existing) return res.status(404).json({ error: 'Option not found' });
 
   const newName = (b.name || existing.name).trim();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toISOString(); // full timestamp: updated_at is the edit-conflict version
 
   db.prepare(`
     UPDATE fg_channel_options
@@ -5562,7 +5577,7 @@ app.put('/api/fg-channel-options/:id', (req, res) => {
     }
   }
 
-  res.json({ success: true, name: newName });
+  res.json({ success: true, name: newName, updated_at: today });
 });
 
 // Delete a Custom FG Channel Option
@@ -6085,8 +6100,9 @@ app.put('/api/vans/:id', (req, res) => {
   const { id } = req.params;
   const v = req.body;
   const existing = db.prepare('SELECT * FROM vans WHERE id = ?').get(id);
+  if (isStaleEdit(existing, req.body)) return sendStaleRecord(res);
   if (!existing) return res.status(404).json({ error: 'Van not found' });
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toISOString(); // full timestamp: updated_at is the edit-conflict version
 
   db.prepare(`
     UPDATE vans
@@ -6109,7 +6125,7 @@ app.put('/api/vans/:id', (req, res) => {
     today,
     id
   );
-  res.json({ success: true });
+  res.json({ success: true, updated_at: today });
 });
 
 // 1. Load Stock from Parent Godown (Main FG Godown OR Branch Godown) -> Into Van On-Board Storage
@@ -8687,9 +8703,10 @@ app.put('/api/production-formulas/:id', (req, res) => {
     const { id } = req.params;
     const f = req.body || {};
     const existing = db.prepare('SELECT * FROM production_formulas WHERE id = ?').get(id);
+    if (isStaleEdit(existing, req.body)) return sendStaleRecord(res);
     if (!existing) return res.status(404).json({ success: false, error: 'Formula not found' });
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = new Date().toISOString(); // full timestamp: updated_at is the edit-conflict version
     const baseQty = Math.max(1, Number(f.base_batch_qty ?? existing.base_batch_qty));
     const rawChem = Array.isArray(f.chemical_ingredients)
       ? f.chemical_ingredients
@@ -8759,7 +8776,7 @@ app.put('/api/production-formulas/:id', (req, res) => {
       throw innerErr;
     }
 
-    res.json({ success: true, id, synced_profile_id: syncedProfileId });
+    res.json({ success: true, id, synced_profile_id: syncedProfileId, updated_at: today });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
   }
@@ -13261,6 +13278,7 @@ app.put('/api/product-master/:id', (req, res) => {
   try {
     const { id } = req.params;
     const existing = db.prepare('SELECT * FROM product_master_profiles WHERE id = ?').get(id);
+    if (isStaleEdit(existing, req.body)) return sendStaleRecord(res);
     if (!existing) {
       return res.status(404).json({ success: false, error: 'Product Master Profile not found.' });
     }
@@ -17395,6 +17413,7 @@ app.put('/api/sub-godowns/:godownId', (req, res) => {
   try {
     const godownId = String(req.params.godownId || '').trim();
     const existing = db.prepare('SELECT * FROM sub_godowns WHERE id = ?').get(godownId);
+    if (isStaleEdit(existing, req.body)) return sendStaleRecord(res);
     if (!existing) {
       return res.status(404).json({ success: false, error: `Sub-Godown "${godownId}" not found.` });
     }
@@ -18769,7 +18788,8 @@ app.get('/api/chemical-vendors', (req, res) => {
       paymentTerms: v.payment_terms || '30 Days Net',
       status: v.status || 'Approved',
       rating: Number(v.rating || 4.8),
-      notes: v.notes || ''
+      notes: v.notes || '',
+      updated_at: v.updated_at || ''
     }))
   });
 });
@@ -18849,6 +18869,7 @@ app.put('/api/chemical-vendors/:id', (req, res) => {
   try {
     const { id } = req.params;
     const existing = db.prepare('SELECT * FROM chemical_vendors WHERE id = ?').get(id);
+    if (isStaleEdit(existing, req.body)) return sendStaleRecord(res);
     if (!existing) return res.status(404).json({ success: false, error: 'Supplier record not found.' });
 
     const b = req.body || {};
@@ -18934,7 +18955,7 @@ app.put('/api/chemical-vendors/:id', (req, res) => {
       description: `Updated supplier "${vendor}" (${material}): ₹${unitPrice}/KG, Lead ${leadTime}.`
     });
 
-    res.json({ success: true, id });
+    res.json({ success: true, id, updated_at: now });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
   }
@@ -19066,7 +19087,8 @@ app.get('/api/packing-vendors', (req, res) => {
       paymentTerms: v.payment_terms || '30 Days Net',
       status: v.status || 'Approved',
       rating: Number(v.rating || 4.8),
-      notes: v.notes || ''
+      notes: v.notes || '',
+      updated_at: v.updated_at || ''
     }))
   });
 });
@@ -19138,6 +19160,7 @@ app.put('/api/packing-vendors/:id', (req, res) => {
   try {
     const { id } = req.params;
     const existing = db.prepare('SELECT * FROM packing_vendors WHERE id = ?').get(id);
+    if (isStaleEdit(existing, req.body)) return sendStaleRecord(res);
     if (!existing) return res.status(404).json({ success: false, error: 'Packing supplier record not found.' });
 
     const b = req.body || {};
@@ -19216,7 +19239,7 @@ app.put('/api/packing-vendors/:id', (req, res) => {
       description: `Updated packing supplier "${vendor}" (${material}): ₹${unitPrice}, Lead ${leadTime}.`
     });
 
-    res.json({ success: true, id });
+    res.json({ success: true, id, updated_at: now });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
   }
@@ -19444,6 +19467,7 @@ app.put('/api/ingredient-purchase-requests/:id', (req, res) => {
   try {
     const { id } = req.params;
     const existing = db.prepare('SELECT * FROM ingredient_purchase_requests WHERE id = ?').get(id);
+    if (isStaleEdit(existing, req.body)) return sendStaleRecord(res);
     if (!existing) {
       return res.status(404).json({ success: false, error: 'Purchase request not found.' });
     }
@@ -19535,6 +19559,7 @@ app.patch('/api/ingredient-purchase-requests/:id/status', (req, res) => {
   try {
     const { id } = req.params;
     const existing = db.prepare('SELECT * FROM ingredient_purchase_requests WHERE id = ?').get(id);
+    if (isStaleEdit(existing, req.body)) return sendStaleRecord(res);
     if (!existing) {
       return res.status(404).json({ success: false, error: 'Purchase request not found.' });
     }
@@ -19755,6 +19780,7 @@ app.put('/api/packing-purchase-requests/:id', (req, res) => {
   try {
     const { id } = req.params;
     const existing = db.prepare('SELECT * FROM packing_purchase_requests WHERE id = ?').get(id);
+    if (isStaleEdit(existing, req.body)) return sendStaleRecord(res);
     if (!existing) {
       return res.status(404).json({ success: false, error: 'Packing purchase request not found.' });
     }
@@ -19846,6 +19872,7 @@ app.patch('/api/packing-purchase-requests/:id/status', (req, res) => {
   try {
     const { id } = req.params;
     const existing = db.prepare('SELECT * FROM packing_purchase_requests WHERE id = ?').get(id);
+    if (isStaleEdit(existing, req.body)) return sendStaleRecord(res);
     if (!existing) {
       return res.status(404).json({ success: false, error: 'Packing purchase request not found.' });
     }

@@ -178,6 +178,7 @@ export function PurchaseManagerVendorsDirectoryView({
       isEdit: true,
       group: activeGroup,
       id: v.id,
+      updated_at: v.updated_at || '',
       vendor: v.vendor,
       contact: v.contact || '',
       phone: v.phone || '',
@@ -231,7 +232,8 @@ export function PurchaseManagerVendorsDirectoryView({
           category: vendorModal.category,
           paymentTerms: vendorModal.paymentTerms,
           leadTime: vendorModal.leadTime,
-          applyToVendorGroup: vendorModal.isEdit
+          applyToVendorGroup: vendorModal.isEdit,
+          ...(vendorModal.isEdit && vendorModal.updated_at ? { expected_updated_at: vendorModal.updated_at } : {})
         }
       });
       setVendorModal((p) => ({ ...p, open: false, saving: false }));

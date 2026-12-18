@@ -660,7 +660,8 @@ const updateSubGodownSchema = z
     code: safePlainText(32, 2).optional(),
     location: optSafePlainText(200),
     status: z.enum(['Active', 'Inactive']).optional(),
-    notes: optSafePlainText(400)
+    notes: optSafePlainText(400),
+    expected_updated_at: optText(60)
   })
   .strip();
 

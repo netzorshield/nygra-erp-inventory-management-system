@@ -149,14 +149,21 @@ export function ChannelAndVanFleetManagerModal({
     return map;
   }, [channelCatalog, godownOps, fgDaybook]);
 
-  // Sync selected option on open or selection change
+  // Load the requested option when the editor opens. This must not re-run on every catalog
+  // refresh: that used to put the snapshot taken at open time back into the form right after
+  // a save, undoing what the user saw and making the next save look stale.
   useEffect(() => {
-    if (!open) return;
-    if (initialOption) {
-      loadOptionIntoForm(initialOption);
-    } else if (channelCatalog.length > 0 && !activeOptionId) {
-      loadOptionIntoForm(channelCatalog[0]);
-    }
+    if (!open || !initialOption) return;
+    const fresh = initialOption.id ? channelCatalog.find((c) => c.id === initialOption.id) : null;
+    loadOptionIntoForm(fresh || initialOption);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialOption]);
+
+  // Opened without a specific option: show the first one once the catalog is available
+  useEffect(() => {
+    if (!open || initialOption || isCreatingNew) return;
+    if (channelCatalog.length > 0 && !activeOptionId) loadOptionIntoForm(channelCatalog[0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialOption, channelCatalog]);
 
   const loadOptionIntoForm = (opt) => {
@@ -178,7 +185,8 @@ export function ChannelAndVanFleetManagerModal({
       contact_phone: opt.contact_phone || '',
       dispatch_limit_boxes: Number(opt.dispatch_limit_boxes || 0),
       notes: opt.notes || '',
-      is_active: opt.is_active === 0 ? 0 : 1
+      is_active: opt.is_active === 0 ? 0 : 1,
+      updated_at: opt.updated_at || ''
     });
   };
 
@@ -290,8 +298,9 @@ export function ChannelAndVanFleetManagerModal({
     setDeleteErrorMsg('');
 
     try {
+      const { updated_at: loadedVersion, ...formFields } = formData;
       const payload = {
-        ...formData,
+        ...formFields,
         name: formData.name.trim().toUpperCase(),
         sales_executive: formData.sales_executive.trim(),
         vehicle_no: formData.vehicle_no.trim(),
@@ -303,8 +312,9 @@ export function ChannelAndVanFleetManagerModal({
         const out = await apiFetch(`/api/fg-channel-options/${formData.id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
+          body: JSON.stringify(loadedVersion ? { ...payload, expected_updated_at: loadedVersion } : payload)
         });
+        setFormData((prev) => ({ ...prev, updated_at: out.updated_at || '' }));
         setSaveSuccessMsg(`✅ Saved channel "${out.name}" and cascaded updates to inventory registers!`);
       } else {
         // Create new
