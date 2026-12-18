@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "NYGRA Company Full-Stack ERP System (Batch Manufacturing, Central Godowns & Malabar 4-Branch Sales Network)",
   "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "server": "node server.js",
     "client": "vite --port 5173",

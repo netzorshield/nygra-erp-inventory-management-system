@@ -1,0 +1,70 @@
+# =============================================================================
+# NYGRA ERP — Render Blueprint (backend API + SQLite on a persistent disk)
+#
+# The frontend is served by Vercel, which proxies /api/* here (see vercel.json),
+# so the browser only ever talks to one origin and the SameSite=Strict login
+# cookie keeps working.
+#
+# WHY A PAID PLAN: the whole ERP lives in one SQLite file. Render's free plan has
+# no persistent disk, so every deploy, restart or idle spin-down would erase all
+# stock, vouchers and users. A disk requires the Starter plan or above.
+#
+# WHY ONE INSTANCE: one process owns the SQLite write lock. Never scale this
+# service above 1 instance; the server refuses to start in production if asked to.
+# =============================================================================
+services:
+  - type: web
+    name: nygra-erp-api
+    runtime: node
+    plan: starter
+    region: singapore
+    branch: main
+    buildCommand: npm ci --omit=dev --no-audit --no-fund
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    autoDeploy: true
+    numInstances: 1
+    disk:
+      name: nygra-erp-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: WEB_CONCURRENCY
+        value: "1"
+      # Render's load balancer + Vercel's rewrite proxy sit in front: trust both hops
+      # so login rate limiting and audit rows see the real client IP.
+      - key: TRUST_PROXY
+        value: "2"
+      - key: DATABASE_PATH
+        value: /var/data/nygra_erp.sqlite
+      - key: BACKUP_DIR
+        value: /var/data/backups
+      - key: ARCHIVE_DIR
+        value: /var/data/archive
+      - key: JWT_SECRET
+        generateValue: true
+      # Initial password for the seeded accounts on a brand-new database.
+      # Entered by hand at creation time; never committed.
+      - key: SEED_SUPERADMIN_PASSWORD
+        sync: false
+      # The Vercel origin(s) that may call this API, comma-separated.
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: COOKIE_SAMESITE
+        value: Strict
+      - key: ACCESS_TOKEN_TTL_SECONDS
+        value: "600"
+      - key: REFRESH_TOKEN_TTL_HOURS
+        value: "12"
+      - key: SESSION_IDLE_MINUTES
+        value: "240"
+      - key: MAX_SSE_CLIENTS
+        value: "200"
+      - key: DEFAULT_ORG_ID
+        value: ORG-NYGRA-MALABAR
+      - key: DEFAULT_ORG_NAME
+        value: NYGRA — Malabar Mylegacy LLP
