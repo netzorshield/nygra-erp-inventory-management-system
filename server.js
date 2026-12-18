@@ -49,7 +49,11 @@ import {
   isProductionPlannerUser,
   canEditPackingJournalActor,
   canAccessReadOnlyIssuedVouchers,
-  canManageExtraMaterialIssue
+  canManageExtraMaterialIssue,
+  isPlannerSuperAdminOrAdmin,
+  isChemicalCustodianUser,
+  isPackingCustodianUser,
+  isMainGodownFgTeamUser
 } from './src/utils/productionPlannerRbac.js';
 import {
   ROLE_LAYOUT_KEYS,
@@ -276,6 +280,12 @@ function isStaleEdit(existing, body) {
 
 function sendStaleRecord(res) {
   return res.status(409).json({ success: false, error: new RecordConflictError().message, code: 'STALE_RECORD' });
+}
+
+// Collision-safe id suffix: time (base36) + random. Replaces "last N digits of the clock",
+// which repeats and made creates fail once a table held enough rows.
+function shortUid() {
+  return `${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 }
 
 function genUniqueId(prefix) {
@@ -5476,7 +5486,7 @@ app.post('/api/broadcast', (req, res) => {
 app.post('/api/fg-channel-options', (req, res) => {
   const b = req.body || {};
   if (!b.name || !b.name.trim()) return res.status(400).json({ error: 'Option name is required' });
-  const id = `FGOPT-${Date.now().toString().slice(-5)}`;
+  const id = `FGOPT-${shortUid()}`;
   const cleanName = b.name.trim().toUpperCase();
   const today = new Date().toISOString().slice(0, 10);
 
@@ -5613,7 +5623,7 @@ app.post('/api/fg-brands', (req, res) => {
     return res.status(400).json({ error: `Brand code "${code}" already exists in the system` });
   }
 
-  const id = `BRAND-${Date.now().toString().slice(-6)}`;
+  const id = `BRAND-${shortUid()}`;
   const now = new Date().toISOString();
   db.prepare(`
     INSERT INTO fg_brands (id, code, name, description, sort_order, created_at, updated_at)
@@ -5707,7 +5717,7 @@ app.post('/api/fg-catalog/product', (req, res) => {
   // Ensure brand exists in fg_brands; auto-register if new
   const brandRow = db.prepare('SELECT * FROM fg_brands WHERE UPPER(code) = ?').get(brand);
   if (!brandRow) {
-    const brandId = `BRAND-${Date.now().toString().slice(-6)}`;
+    const brandId = `BRAND-${shortUid()}`;
     const nowStr = new Date().toISOString();
     db.prepare(`
       INSERT INTO fg_brands (id, code, name, description, sort_order, created_at, updated_at)
@@ -5715,7 +5725,7 @@ app.post('/api/fg-catalog/product', (req, res) => {
     `).run(brandId, brand, brand, 'Custom Brand', nowStr, nowStr);
   }
 
-  const id = `FGCAT-${Date.now().toString().slice(-6)}`;
+  const id = `FGCAT-${shortUid()}`;
   const now = new Date().toISOString();
   const category = (p.category || inferProductCategoryKey(name)).toUpperCase();
   const uom = (p.uom || 'pcs').trim();
@@ -5908,7 +5918,7 @@ app.post('/api/chemicals', (req, res) => {
     return res.status(400).json({ error: `Material "${name}" already exists in the Chemical Catalog` });
   }
 
-  const id = `CHMCAT-${Date.now().toString().slice(-6)}`;
+  const id = `CHMCAT-${shortUid()}`;
   const now = new Date().toISOString();
   const category = (c.category || 'Chemicals').trim();
   const inferred = inferChemicalMeta(name, category);
@@ -6854,7 +6864,7 @@ app.post('/api/van-ops/settle/:vanId', (req, res) => {
 // Price Lists: Create & Set Default
 app.post('/api/van-price-lists', (req, res) => {
   const { name, description, discount_pct, is_default } = req.body;
-  const id = `PL-${Date.now().toString().slice(-4)}`;
+  const id = `PL-${shortUid()}`;
   const today = new Date().toISOString().slice(0, 10);
   if (is_default) {
     db.prepare('UPDATE van_price_lists SET is_default = 0').run();
@@ -6882,7 +6892,7 @@ app.delete('/api/van-price-lists/:id', (req, res) => {
 // Customers: Create & Update
 app.post('/api/van-customers', (req, res) => {
   const c = req.body;
-  const id = `VCUST-${Date.now().toString().slice(-5)}`;
+  const id = `VCUST-${shortUid()}`;
   const today = new Date().toISOString().slice(0, 10);
   const pl = c.price_list_id
     ? db.prepare('SELECT name FROM van_price_lists WHERE id = ?').get(c.price_list_id)
@@ -6950,7 +6960,7 @@ app.put('/api/van-customers/:id', (req, res) => {
 // Routes: Create & Assign Customer
 app.post('/api/van-routes', (req, res) => {
   const r = req.body;
-  const id = `VRT-${Date.now().toString().slice(-4)}`;
+  const id = `VRT-${shortUid()}`;
   const today = new Date().toISOString().slice(0, 10);
   const van = r.van_id ? db.prepare('SELECT * FROM vans WHERE id = ?').get(r.van_id) : null;
   db.prepare(`
@@ -7663,7 +7673,7 @@ app.post('/api/van-returns/:id/status', (req, res) => {
 // Salesman Attendance: Check-in / Check-out
 app.post('/api/van-attendance', (req, res) => {
   const a = req.body;
-  const id = `VATT-${Date.now().toString().slice(-5)}`;
+  const id = `VATT-${shortUid()}`;
   const van = a.van_id ? db.prepare('SELECT * FROM vans WHERE id = ?').get(a.van_id) : null;
   db.prepare(`
     INSERT INTO van_attendance (
@@ -7699,7 +7709,7 @@ app.post('/api/van-attendance/:id/checkout', (req, res) => {
 // GPS Location Ping
 app.post('/api/van-locations', (req, res) => {
   const l = req.body;
-  const id = `VLOC-${Date.now().toString().slice(-5)}`;
+  const id = `VLOC-${shortUid()}`;
   const van = l.van_id ? db.prepare('SELECT * FROM vans WHERE id = ?').get(l.van_id) : null;
   db.prepare(`
     INSERT INTO van_locations (
@@ -8498,7 +8508,7 @@ function syncFormulaToProductMaster(formulaRow, chemArr, packArr, actorName = 'P
     db.prepare(`
       INSERT OR IGNORE INTO fg_brands (id, code, name, description, sort_order, created_at, updated_at)
       VALUES (?, ?, ?, ?, 20, ?, ?)
-    `).run(`BRAND-${Date.now().toString().slice(-5)}`, brandCode, `${brandCode} Brand`, 'Auto-synced from Production & Formulas', nowIso, nowIso);
+    `).run(`BRAND-${shortUid()}`, brandCode, `${brandCode} Brand`, 'Auto-synced from Production & Formulas', nowIso, nowIso);
   }
 
   // 2. Ensure Product exists in fg_catalog
@@ -8526,7 +8536,7 @@ function syncFormulaToProductMaster(formulaRow, chemArr, packArr, actorName = 'P
       INSERT OR IGNORE INTO fg_catalog (id, name, brand, category, uom, carton_packing, opening_stock, unit_price, reorder_level, is_active, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, 0, ?, 30, 1, ?, ?)
     `).run(
-      `FGCAT-${Date.now().toString().slice(-5)}`,
+      `FGCAT-${shortUid()}`,
       productName,
       brandCode,
       formulaRow.product_category || 'OTHER',
@@ -8574,9 +8584,9 @@ function syncFormulaToProductMaster(formulaRow, chemArr, packArr, actorName = 'P
     );
     return existingProfile.id;
   } else {
-    const profileId = `PM-FRM-${Date.now().toString().slice(-5)}`;
+    const profileId = `PM-FRM-${shortUid()}`;
     const slug = productName.replace(/[^A-Za-z0-9]+/g, '').toUpperCase().slice(0, 6) || 'SKU';
-    const skuCode = `${brandCode.replace(/[^A-Z0-9]/g, '').slice(0, 4)}-${slug}-${packSize}${packUnit}-${Date.now().toString().slice(-3)}`;
+    const skuCode = `${brandCode.replace(/[^A-Z0-9]/g, '').slice(0, 4)}-${slug}-${packSize}${packUnit}-${shortUid()}`;
     const unitMrp = Number(existingFg?.unit_price || (packSize >= 5 ? 580 : packSize <= 0.5 ? 95 : 185));
     db.prepare(`
       INSERT INTO product_master_profiles (
@@ -8620,7 +8630,7 @@ app.post('/api/production-formulas', (req, res) => {
     if (!String(f.product_name || '').trim()) {
       return res.status(400).json({ success: false, error: 'Target Finished Product name is required.' });
     }
-    const id = `FRM-${Date.now().toString().slice(-6)}`;
+    const id = `FRM-${shortUid()}`;
     const bom_code = f.bom_code?.trim() || `BOM-${(f.brand || 'NYG').slice(0, 3).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
     const today = new Date().toISOString().slice(0, 10);
     const baseQty = Math.max(1, Number(f.base_batch_qty || 500));
@@ -9314,7 +9324,7 @@ app.post('/api/branch-fg-items', (req, res) => {
   }
   const branch = b.branch_name || 'Calicut';
   const codePrefix = { Calicut: 'CLT', Nadapuram: 'NDP', Nilambur: 'NLB', Malappuram: 'MLP' }[branch] || 'BR';
-  const id = `BFG-${codePrefix}-${Date.now().toString().slice(-5)}`;
+  const id = `BFG-${codePrefix}-${shortUid()}`;
   const sku = b.sku?.trim() || `FG-${codePrefix}-${Math.floor(100 + Math.random() * 900)}`;
   const today = new Date().toISOString().slice(0, 10);
   const updatedBy = `${b.by_user || 'Branch User'} (${b.by_role || branch + ' Godown'})`;
@@ -9613,6 +9623,78 @@ function isStoreInChargeNoVendorAccess(req) {
 }
 
 
+// -----------------------------------------------------------------------------
+// Which godown registers an account may post stock movements to (in/out/damage) or delete
+// entries from. The menus already hide other departments' registers; this enforces the same
+// on the server, so a planner, purchase or other-godown account cannot move stock through
+// the API. Super Admin and Admin (CEO) keep every register. A Super Admin can grant more
+// through the permission matrix (chemicals / finished_goods / packing -> can_write).
+// -----------------------------------------------------------------------------
+const GODOWN_LABELS = { ch: 'Chemicals', pk: 'Packing Materials', fg: 'Main Godown FG' };
+
+function godownWriteModulesFor(user) {
+  const mods = new Set();
+  if (!user || user.is_active === 0) return mods;
+  // Same role definitions the screens use (src/utils/productionPlannerRbac.js)
+  if (isSuperAdminUser(user) || isPlannerSuperAdminOrAdmin(user)) return new Set(['ch', 'pk', 'fg']);
+  if (isChemicalCustodianUser(user)) mods.add('ch');
+  if (isPackingCustodianUser(user)) mods.add('pk');
+  if (isMainGodownFgTeamUser(user)) mods.add('fg');
+
+  // Explicit grants from the Super Admin permission matrix
+  try {
+    const row = db.prepare('SELECT override_enabled, permissions_json FROM user_granular_permissions WHERE user_id = ?').get(user.id);
+    if (row?.override_enabled) {
+      const p = JSON.parse(row.permissions_json || '{}');
+      if (p.chemicals?.can_write) mods.add('ch');
+      if (p.packing?.can_write) mods.add('pk');
+      if (p.finished_goods?.can_write) mods.add('fg');
+    }
+  } catch {
+    // malformed matrix row: role defaults apply
+  }
+  return mods;
+}
+
+// Returns a 403 message when the signed-in account may not post to / delete from this register
+function godownWriteDenial(req, mod) {
+  const m = String(mod || '').toLowerCase();
+  if (!['ch', 'pk', 'fg'].includes(m)) return null;
+  const actor = req.auth?.actor;
+  if (!actor) return 'Access Denied: sign in again.';
+  if (godownWriteModulesFor(actor).has(m)) return null;
+  return `Access Denied: your account (${actor.role_title || 'this role'}) cannot post or delete entries in the ${GODOWN_LABELS[m]} register.`;
+}
+
+// Purchase orders (create / advance status / receive) belong to procurement
+function purchaseOrderDenial(req, opKind) {
+  const actor = req.auth?.actor;
+  if (!actor) return 'Access Denied: sign in again.';
+  if (isSuperAdminUser(actor) || isPlannerSuperAdminOrAdmin(actor)) return null;
+  const role = String(actor.role_title || '').toLowerCase();
+  const cat = String(actor.role_category || '').toLowerCase();
+  if (role.includes('purchase manager') || role.includes('procurement manager') || cat.includes('procurement & purchase')) return null;
+  try {
+    const row = db.prepare('SELECT override_enabled, permissions_json FROM user_granular_permissions WHERE user_id = ?').get(actor.id);
+    if (row?.override_enabled) {
+      const p = JSON.parse(row.permissions_json || '{}');
+      const packing = opKind === 'pkpo' || opKind === 'pkpost';
+      if (packing && (p.procurement?.create_track_packing_pos || p.procurement?.manage_packing_vendors || p.packing?.manage_packing_vendors_po)) return null;
+      if (!packing && (p.procurement?.create_track_chemical_pos || p.procurement?.manage_chemical_vendors || p.chemicals?.edit_vendor_po)) return null;
+    }
+  } catch {
+    // malformed matrix row: role defaults apply
+  }
+  return `Access Denied: purchase orders are handled by the Purchase Manager. Your account (${actor.role_title || 'this role'}) cannot create or update them.`;
+}
+
+// A stock movement must name an item that exists in that register's catalog
+function godownCatalogHasItem(mod, name) {
+  const table = { ch: 'chemical_catalog', pk: 'packing_catalog', fg: 'fg_catalog' }[String(mod || '').toLowerCase()];
+  if (!table) return true;
+  return Boolean(db.prepare(`SELECT 1 FROM ${table} WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1`).get(String(name || '')));
+}
+
 // Create Godown Operation (Daybook Entry, New PO, PO Status Advance + Auto-Receive, or Damage Log)
 app.post('/api/godown-ops', (req, res) => {
   try {
@@ -9623,6 +9705,31 @@ app.post('/api/godown-ops', (req, res) => {
         success: false,
         error: 'Access Denied: Purchase Order creation, generation, and status management are restricted for Chemical/Packing Managers and In-Charges.'
       });
+    }
+    if (['po', 'post', 'pkpo', 'pkpost'].includes(opKind)) {
+      const denial = purchaseOrderDenial(req, opKind);
+      if (denial) return res.status(403).json({ success: false, error: denial });
+    }
+    if (opKind === 'tx' || opKind === 'dmg') {
+      const stockMod = String(op.m || (opKind === 'dmg' ? 'fg' : '')).toLowerCase();
+      if (!['ch', 'pk', 'fg'].includes(stockMod)) {
+        return res.status(400).json({ success: false, error: 'Choose the register (Chemicals, Packing Materials or Main Godown FG) for this entry.', code: 'REGISTER_REQUIRED' });
+      }
+      {
+        const denial = godownWriteDenial(req, stockMod);
+        if (denial) return res.status(403).json({ success: false, error: denial });
+        const itemName = String(op.i || '').trim();
+        if (!itemName) {
+          return res.status(400).json({ success: false, error: 'Select the item for this entry.', code: 'ITEM_REQUIRED' });
+        }
+        if (!godownCatalogHasItem(stockMod, itemName)) {
+          return res.status(400).json({
+            success: false,
+            error: `"${itemName}" is not in the ${GODOWN_LABELS[stockMod]} catalog. Add it to the catalog first, then post the entry.`,
+            code: 'UNKNOWN_ITEM'
+          });
+        }
+      }
     }
     const ts = Date.now();
     const id = op.id || genUniqueId('GOP');
@@ -10067,7 +10174,7 @@ app.put('/api/packing-unit-weights', (req, res) => {
 
     // Audit trail logging
     try {
-      const logId = `LOG-PK-WT-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`;
+      const logId = `LOG-PK-WT-${shortUid()}-${Math.floor(10 + Math.random() * 89)}`;
       const oldDesc = prev
         ? `${prev.unit_weight_grams} g/pc${prev.sheet_weight_grams ? ` (Sheet: ${prev.sheet_weight_grams}g / ${prev.stickers_per_sheet} pcs)` : ''}`
         : 'Unconfigured';
@@ -10129,7 +10236,7 @@ app.put('/api/packing-unit-weights/bulk', (req, res) => {
         savedRecords.push(saved);
       }
 
-      const logId = `LOG-PK-WTB-${Date.now().toString().slice(-6)}`;
+      const logId = `LOG-PK-WTB-${shortUid()}`;
       const summary = savedRecords
         .map(
           (r) =>
@@ -10450,6 +10557,8 @@ app.get('/api/stickers/batch-orders', (req, res) => {
 // Atomic Batch-to-Packaging BOM Issuance Engine (Simultaneous Multi-SKU Deduction + Scale-Verified Daybook & Audit Logging)
 app.post('/api/godown-ops/batch-issue', (req, res) => {
   try {
+    const batchDenial = godownWriteDenial(req, 'pk');
+    if (batchDenial) return res.status(403).json({ success: false, error: batchDenial });
     const payload = req.body || {};
     const items = Array.isArray(payload.items) ? payload.items : [];
     if (items.length === 0) {
@@ -10748,6 +10857,14 @@ app.post('/api/godown-ops/batch-issue', (req, res) => {
 app.delete('/api/godown-ops/:id', (req, res) => {
   try {
     const { id } = req.params;
+    const target = db.prepare('SELECT k, m FROM godown_ops WHERE id = ?').get(id);
+    if (target) {
+      const kind = String(target.k || 'tx').toLowerCase();
+      const denial = ['po', 'post', 'pkpo', 'pkpost'].includes(kind)
+        ? purchaseOrderDenial(req, kind)
+        : godownWriteDenial(req, target.m || (kind === 'dmg' ? 'fg' : ''));
+      if (denial) return res.status(403).json({ success: false, error: denial });
+    }
     runAtomicImmediate(() => {
       const existing = db.prepare('SELECT * FROM godown_ops WHERE id = ?').get(id);
       if (!existing) {
@@ -11710,7 +11827,7 @@ app.put('/api/stock-thresholds', (req, res) => {
   const oldStatus = classifyStatusServer(stockVal, prevCrit, prevReord);
   const newStatus = classifyStatusServer(stockVal, critNum, reordNum);
   const randSuffix = Math.floor(100 + Math.random() * 900);
-  const auditId = 'TAUD-' + Date.now().toString().slice(-6) + '-' + randSuffix;
+  const auditId = 'TAUD-' + shortUid() + '-' + randSuffix;
 
   // Dedicated Critical Stock Limit Audit Log — ALWAYS records every modification for Super Admin traceability
   db.prepare(`
@@ -11743,7 +11860,7 @@ app.put('/api/stock-thresholds', (req, res) => {
 
   // Also mirror into general system_logs ONLY if actor is NOT Super Admin (preserving stealth rule on general activity log)
   if (!isSuperAdminUser(actor)) {
-    const sysLogId = 'LOG-ACT-' + Date.now().toString().slice(-6) + '-' + randSuffix;
+    const sysLogId = 'LOG-ACT-' + shortUid() + '-' + randSuffix;
     db.prepare(`
       INSERT INTO system_logs (
         id, log_type, user_id, user_name, role_title, unit_name,
@@ -11790,7 +11907,7 @@ app.patch('/api/users/:id/status', (req, res) => {
 
   // Record audit trail ONLY if the actor performing the action is NOT a Super Admin
   if (actor && !isSuperAdminUser(actor)) {
-    const logId = 'LOG-ACT-' + Date.now().toString().slice(-6);
+    const logId = 'LOG-ACT-' + shortUid();
     const now = new Date().toISOString().replace('T', ' ').slice(0, 19);
     db.prepare(`
       INSERT INTO system_logs (
@@ -11844,14 +11961,17 @@ app.delete('/api/users/:id', (req, res) => {
 
 // Create Inbound GRN
 app.post('/api/grns', (req, res) => {
-  const { po_no, supplier_name, material_category, item_name, received_qty, uom, storekeeper_name } = req.body;
-  const id = 'GRN-' + Date.now().toString().slice(-4);
+  const { po_no, supplier_name, material_category, item_name, received_qty, uom, storekeeper_name } = req.body || {};
+  if (!String(item_name || '').trim() || !(Number(received_qty) > 0)) {
+    return res.status(400).json({ success: false, error: 'Item name and a received quantity greater than 0 are required.' });
+  }
+  const id = 'GRN-' + shortUid();
   const grn_no = 'GRN-2026-' + Math.floor(1000 + Math.random() * 9000);
   const target_godown = material_category === 'Chemical Raw Material' ? 'Chemicals Raw Material Godown' : 'Packing Raw Material Godown';
   db.prepare(`
     INSERT INTO purchase_grns (id, grn_no, po_no, supplier_name, material_category, item_name, received_qty, accepted_qty, rejected_qty, uom, target_godown, storekeeper_name, qc_inspector_name, qc_status, qc_remarks, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, 'Anandakrishnan P.', 'Pending QC Inspection', 'Awaiting independent QC inspection before stock unlock', '2026-11-14')
-  `).run(id, grn_no, po_no, supplier_name, material_category, item_name, Number(received_qty), uom || 'Kg', target_godown, storekeeper_name || 'Vinod Kumar');
+    VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, 'Anandakrishnan P.', 'Pending QC Inspection', 'Awaiting independent QC inspection before stock unlock', ?)
+  `).run(id, grn_no, po_no || '', supplier_name || '', material_category || '', String(item_name).trim(), Number(received_qty), uom || 'Kg', target_godown, storekeeper_name || 'Vinod Kumar', new Date().toISOString().slice(0, 10));
   res.json({ success: true, id, grn_no });
 });
 
@@ -11914,13 +12034,16 @@ app.post('/api/batches/:id/advance', (req, res) => {
 
 // Create New Factory Batch Work Order
 app.post('/api/batches', (req, res) => {
-  const { product_name, bom_code, planned_qty, chemical_rm_used, packing_rm_used, supervisor_name } = req.body;
-  const id = 'BAT-' + Date.now().toString().slice(-4);
+  const { product_name, bom_code, planned_qty, chemical_rm_used, packing_rm_used, supervisor_name } = req.body || {};
+  if (!String(product_name || '').trim() || !(Number(planned_qty) > 0)) {
+    return res.status(400).json({ success: false, error: 'Product name and a planned quantity greater than 0 are required.' });
+  }
+  const id = 'BAT-' + shortUid();
   const batch_no = 'BWO-2026-' + Math.floor(1106 + Math.random() * 800);
   db.prepare(`
     INSERT INTO factory_batches (id, batch_no, product_name, bom_code, planned_qty, actual_yield, current_department, chemical_rm_used, packing_rm_used, supervisor_name, qc_signoff_by, qc_status, started_date, status)
-    VALUES (?, ?, ?, ?, ?, 0, '1. Mixing & Blending', ?, ?, ?, 'Pending Lab Assay', 'In Process', '2026-11-14', 'Mixing Active')
-  `).run(id, batch_no, product_name, bom_code || 'BOM-STD-01', Number(planned_qty), chemical_rm_used, packing_rm_used, supervisor_name || 'Haridasan T.');
+    VALUES (?, ?, ?, ?, ?, 0, '1. Mixing & Blending', ?, ?, ?, 'Pending Lab Assay', 'In Process', ?, 'Mixing Active')
+  `).run(id, batch_no, String(product_name).trim(), bom_code || 'BOM-STD-01', Number(planned_qty), chemical_rm_used || '', packing_rm_used || '', supervisor_name || 'Haridasan T.', new Date().toISOString().slice(0, 10));
   res.json({ success: true, id, batch_no });
 });
 
@@ -11929,7 +12052,7 @@ app.post('/api/transfers', (req, res) => {
   try {
     const { batch_no, product_name, to_branch, dispatched_qty, driver_name, vehicle_no } = req.body || {};
     const qty = Number(dispatched_qty || 0);
-    const id = 'TRF-' + Date.now().toString().slice(-4);
+    const id = 'TRF-' + shortUid();
     const transfer_no = 'IGTO-2026-' + Math.floor(905 + Math.random() * 90);
     runAtomicImmediate(() => {
       if (qty > 0 && product_name) {
@@ -11937,7 +12060,7 @@ app.post('/api/transfers', (req, res) => {
       }
       db.prepare(`
         INSERT INTO branch_transfers (id, transfer_no, batch_no, product_name, from_godown, to_branch, dispatched_qty, received_qty, damaged_qty, dispatch_supervisor, driver_name, vehicle_no, step1_incharge_status, step1_incharge_by, step2_manager_status, step2_verified_by, transfer_status, dispatched_date)
-        VALUES (?, ?, ?, ?, 'Finished Items Main Godown', ?, ?, 0, 0, 'Manoj K. P.', ?, ?, 'Pending Physical Receipt', null, 'Pending Dual Verification', null, 'In-Transit to Branch', '2026-11-14')
+        VALUES (?, ?, ?, ?, 'Finished Items Main Godown', ?, ?, 0, 0, 'Manoj K. P.', ?, ?, 'Pending Physical Receipt', null, 'Pending Dual Verification', null, 'In-Transit to Branch', date('now'))
       `).run(id, transfer_no, batch_no || 'BWO-2026-1101', product_name, to_branch, qty, driver_name || 'Noushad M.', vehicle_no || 'KL-11-BR-4410');
     });
     res.json({ success: true, id, transfer_no });
@@ -11979,7 +12102,7 @@ app.post('/api/transfers/:id/verify', (req, res) => {
 // Create New Program / SOP
 app.post('/api/programs', (req, res) => {
   const { title, description, category, schedule_freq, report_freq, data_fields, is_active } = req.body;
-  const id = 'PRG-' + Date.now().toString().slice(-4);
+  const id = 'PRG-' + shortUid();
   const fieldsArr = Array.isArray(data_fields) && data_fields.length > 0 ? data_fields : ['Batch / Reference No', 'Physical Count', 'Supervisor Remarks'];
   db.prepare(`
     INSERT INTO programs_sops (id, title, description, category, schedule_freq, report_freq, data_fields_count, data_fields_json, assigned_role, is_active)
@@ -11991,7 +12114,7 @@ app.post('/api/programs', (req, res) => {
 // Submit Daily Report (Audit / QC / Branch Sales / Batch Yield)
 app.post('/api/reports', (req, res) => {
   const { program_title, submitted_by, role_title, unit_name, report_date, attendance_count, summary_notes, discrepancy_flag } = req.body;
-  const id = 'REP-' + Date.now().toString().slice(-4);
+  const id = 'REP-' + shortUid();
   const report_no = 'RPT-' + Math.floor(1000 + Math.random() * 9000);
   db.prepare(`
     INSERT INTO daily_reports (id, report_no, program_title, submitted_by, role_title, unit_name, report_date, attendance_count, summary_notes, discrepancy_flag, approved_by_head)
@@ -12054,7 +12177,7 @@ app.post('/api/logs/event', (req, res) => {
     return res.json({ success: true, skipped: true, reason: 'Super Admin activities are strictly excluded from logging' });
   }
 
-  const id = 'LOG-ACT-' + Date.now().toString().slice(-6);
+  const id = 'LOG-ACT-' + shortUid();
   const now = new Date().toISOString().replace('T', ' ').slice(0, 19);
 
   db.prepare(`
@@ -12141,7 +12264,7 @@ app.post('/api/logs/session', (req, res) => {
     user_name || 'Staff Member',
     role_title || 'Operator',
     unit_name || 'Main Godown Hub',
-    'SES-' + Date.now().toString().slice(-4),
+    'SES-' + shortUid(),
     `User authenticated and logged into godown terminal`,
     ip_address || '192.168.1.105',
     device_info || 'Godown Workstation',
@@ -12219,7 +12342,7 @@ app.post('/api/hyper-jump/switch', (req, res) => {
         target.full_name || target.username || 'Staff Member',
         target.role_title || 'Operator',
         target.unit_name || 'Main Godown Hub',
-        'HJ-' + Date.now().toString().slice(-4),
+        'HJ-' + shortUid(),
         `Super Admin (${superUser.full_name}) launched Hyper Jump perspective view`,
         req.ip || '127.0.0.1',
         now,
@@ -13179,12 +13302,12 @@ app.post('/api/product-master', (req, res) => {
       return res.status(400).json({ success: false, error: 'Finished Product Variant Name is required.' });
     }
     const nowIso = new Date().toISOString();
-    const id = 'PM-' + Date.now().toString().slice(-6);
+    const id = 'PM-' + shortUid();
     const packSize = Math.max(0.05, Number(b.pack_size || 1));
     const packUnit = String(b.pack_unit || 'L').toUpperCase() === 'KG' ? 'KG' : 'L';
     const rawSku = String(b.sku_code || '').trim().toUpperCase();
     const cleanSlug = productName.replace(/[^A-Za-z0-9]+/g, '').toUpperCase().slice(0, 6) || 'SKU';
-    const skuCode = rawSku || `${brandCode.replace(/[^A-Z0-9]/g, '').slice(0, 4)}-${cleanSlug}-${packSize}${packUnit}-${Date.now().toString().slice(-3)}`;
+    const skuCode = rawSku || `${brandCode.replace(/[^A-Z0-9]/g, '').slice(0, 4)}-${cleanSlug}-${packSize}${packUnit}-${shortUid()}`;
 
     const chemBom = Array.isArray(b.chemical_bom) ? b.chemical_bom : [];
     const packBom = Array.isArray(b.packing_bom) ? b.packing_bom : [];
@@ -13435,7 +13558,7 @@ app.post('/api/catalog-setup/unified', (req, res) => {
           throw new Error(`Brand code "${nbCode}" already exists.`);
         }
         if (!dup) {
-          const brandId = `BRAND-${Date.now().toString().slice(-6)}`;
+          const brandId = `BRAND-${shortUid()}`;
           db.prepare(`
             INSERT INTO fg_brands (id, code, name, description, sort_order, created_at, updated_at)
             VALUES (?, ?, ?, ?, 15, ?, ?)
@@ -13463,14 +13586,14 @@ app.post('/api/catalog-setup/unified', (req, res) => {
       if (!productName) throw new Error('Finished Product Variant Name is required.');
       if (!finalBrandCode) finalBrandCode = 'NYGRA';
 
-      const id = 'PM-' + Date.now().toString().slice(-6);
+      const id = 'PM-' + shortUid();
       const packSize = Math.max(0.05, Number(b.pack_size || 1));
       const packUnit = String(b.pack_unit || 'L').toUpperCase() === 'KG' ? 'KG' : 'L';
       const rawSku = String(b.sku_code || '').trim().toUpperCase();
       const cleanSlug = productName.replace(/[^A-Za-z0-9]+/g, '').toUpperCase().slice(0, 6) || 'SKU';
       const skuCode =
         rawSku ||
-        `${finalBrandCode.replace(/[^A-Z0-9]/g, '').slice(0, 4)}-${cleanSlug}-${packSize}${packUnit}-${Date.now().toString().slice(-3)}`;
+        `${finalBrandCode.replace(/[^A-Z0-9]/g, '').slice(0, 4)}-${cleanSlug}-${packSize}${packUnit}-${shortUid()}`;
 
       const chemBom = Array.isArray(b.chemical_bom) ? b.chemical_bom : [];
       const packBom = Array.isArray(b.packing_bom) ? b.packing_bom : [];
@@ -13655,7 +13778,7 @@ app.post('/api/catalog-setup/auto-sync-all', (req, res) => {
 
         const slug = fg.name.replace(/[^A-Za-z0-9]+/g, '').toUpperCase().slice(0, 6) || 'SKU';
         const skuCode = `${brandCode.replace(/[^A-Z0-9]/g, '').slice(0, 4)}-${slug}-${packSize}${packUnit}-${String(idx + 1).padStart(3, '0')}`;
-        const id = `PM-SYNC-${Date.now().toString().slice(-4)}-${String(idx + 1).padStart(3, '0')}`;
+        const id = `PM-SYNC-${shortUid()}-${String(idx + 1).padStart(3, '0')}`;
         ins.run(
           id,
           skuCode,
@@ -13744,7 +13867,7 @@ app.post('/api/product-master/:id/issue-run', (req, res) => {
       return res.status(404).json({ success: false, error: 'Product Master Profile not found.' });
     }
     const b = req.body || {};
-    const batchRef = String(b.batch_ref || `RUN-${Date.now().toString().slice(-6)}`).trim();
+    const batchRef = String(b.batch_ref || `RUN-${shortUid()}`).trim();
     const batchVolume = Math.max(1, Number(b.batch_volume || profile.standard_batch_size || 1000));
     const chemicalLines = Array.isArray(b.chemical_lines) ? b.chemical_lines.filter((l) => Number(l.qty) > 0) : [];
     const packingLines = Array.isArray(b.packing_lines) ? b.packing_lines.filter((l) => Number(l.qty) > 0) : [];
@@ -13895,7 +14018,7 @@ app.post('/api/packing-catalog', (req, res) => {
     const dup = db.prepare('SELECT id FROM packing_catalog WHERE UPPER(name) = UPPER(?)').get(name);
     if (dup) return res.status(400).json({ success: false, error: `Packing SKU "${name}" already exists.` });
 
-    const id = `PKCAT-${Date.now().toString().slice(-6)}`;
+    const id = `PKCAT-${shortUid()}`;
     const now = new Date().toISOString();
     const category = String(p.category || 'Stickers').trim();
     const uom = String(p.uom || 'NOS').trim().toUpperCase();
@@ -14097,7 +14220,7 @@ app.put('/api/packaging-bom-kits/:id', (req, res) => {
           ip_address, device_info, session_status, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
-        `LOG-PJS-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`,
+        `LOG-PJS-${shortUid()}-${Math.floor(10 + Math.random() * 89)}`,
         'ACTIVITY',
         String(req.body?.user_id || req.headers['x-user-id'] || 'USR-16'),
         actor,
@@ -15373,7 +15496,7 @@ app.patch('/api/system-config', (req, res) => {
         INSERT INTO system_config_versions (id, config_id, tenant_id, version, snapshot_json, change_summary, created_by, created_by_role, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
-        `CFGVER-${String(nextVersion).padStart(4, '0')}-${Date.now().toString().slice(-3)}`,
+        `CFGVER-${String(nextVersion).padStart(4, '0')}-${shortUid()}`,
         current.id,
         current.tenantId,
         nextVersion,
@@ -15843,7 +15966,7 @@ app.post('/api/role-dashboard-layouts/:roleKey/publish', (req, res) => {
         INSERT INTO role_dashboard_layout_versions (id, role_key, version, status, snapshot_json, change_summary, actor_id, actor_name, created_at)
         VALUES (?, ?, ?, 'published', ?, ?, ?, ?, ?)
       `).run(
-        `RLVER-${roleKey.toUpperCase()}-${String(nextPublishedVersion).padStart(4, '0')}-${Date.now().toString().slice(-4)}`,
+        `RLVER-${roleKey.toUpperCase()}-${String(nextPublishedVersion).padStart(4, '0')}-${shortUid()}`,
         roleKey,
         nextPublishedVersion,
         serialized,
@@ -15979,7 +16102,7 @@ app.put('/api/role-dashboard-layouts/:roleKey', (req, res) => {
           INSERT INTO role_dashboard_layout_versions (id, role_key, version, status, snapshot_json, change_summary, actor_id, actor_name, created_at)
           VALUES (?, ?, ?, 'published', ?, ?, ?, ?, ?)
         `).run(
-          `RLVER-${roleKey.toUpperCase()}-${String(nextPublishedVersion).padStart(4, '0')}-${Date.now().toString().slice(-4)}`,
+          `RLVER-${roleKey.toUpperCase()}-${String(nextPublishedVersion).padStart(4, '0')}-${shortUid()}`,
           roleKey,
           nextPublishedVersion,
           serialized,
@@ -16131,7 +16254,7 @@ app.post('/api/role-dashboard-layouts/:roleKey/rollback', (req, res) => {
           INSERT INTO role_dashboard_layout_versions (id, role_key, version, status, snapshot_json, change_summary, actor_id, actor_name, created_at)
           VALUES (?, ?, ?, 'rollback', ?, ?, ?, ?, ?)
         `).run(
-          `RLVER-${roleKey.toUpperCase()}-RB${String(nextPublishedVersion).padStart(4, '0')}-${Date.now().toString().slice(-4)}`,
+          `RLVER-${roleKey.toUpperCase()}-RB${String(nextPublishedVersion).padStart(4, '0')}-${shortUid()}`,
           roleKey,
           nextPublishedVersion,
           snapSerialized,
@@ -16201,7 +16324,7 @@ function handleResetRoleDashboardLayout(req, res) {
           INSERT INTO role_dashboard_layout_versions (id, role_key, version, status, snapshot_json, change_summary, actor_id, actor_name, created_at)
           VALUES (?, ?, ?, 'reset', ?, ?, ?, ?, ?)
         `).run(
-          `RLVER-${roleKey.toUpperCase()}-RST${String(nextResetVer).padStart(4, '0')}-${Date.now().toString().slice(-4)}`,
+          `RLVER-${roleKey.toUpperCase()}-RST${String(nextResetVer).padStart(4, '0')}-${shortUid()}`,
           roleKey,
           nextResetVer,
           dfltSerialized,
@@ -16543,7 +16666,7 @@ app.post('/api/enterprise-studio/publish', (req, res) => {
         )
         VALUES (?, 'ORG-NYGRA-MALABAR', ?, 1, 'published', ?, ?, ?, ?, ?, ?, ?)
       `).run(
-        `ECSNAP-${String(nextStudioVersion).padStart(4, '0')}-${Date.now().toString().slice(-4)}`,
+        `ECSNAP-${String(nextStudioVersion).padStart(4, '0')}-${shortUid()}`,
         nextStudioVersion,
         summary,
         unifiedSerialized,
@@ -16726,7 +16849,7 @@ app.post('/api/enterprise-studio/rollback', (req, res) => {
         )
         VALUES (?, 'ORG-NYGRA-MALABAR', ?, 1, 'rollback', ?, ?, ?, ?, ?, ?, ?)
       `).run(
-        `ECSNAP-RB-${String(nextStudioVersion).padStart(4, '0')}-${Date.now().toString().slice(-4)}`,
+        `ECSNAP-RB-${String(nextStudioVersion).padStart(4, '0')}-${shortUid()}`,
         nextStudioVersion,
         summary,
         unifiedSerialized,
@@ -16828,7 +16951,7 @@ app.post('/api/enterprise-studio/reset', (req, res) => {
         )
         VALUES (?, 'ORG-NYGRA-MALABAR', ?, 1, 'reset', ?, ?, ?, ?, ?, ?, ?)
       `).run(
-        `ECSNAP-RST-${String(nextStudioVersion).padStart(4, '0')}-${Date.now().toString().slice(-4)}`,
+        `ECSNAP-RST-${String(nextStudioVersion).padStart(4, '0')}-${shortUid()}`,
         nextStudioVersion,
         summary,
         unifiedSerialized,
@@ -19410,7 +19533,7 @@ app.post('/api/ingredient-purchase-requests', (req, res) => {
       });
     }
 
-    const id = `PR-ING-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`;
+    const id = `PR-ING-${shortUid()}-${Math.floor(10 + Math.random() * 89)}`;
     const currentQty = Number(b.current_qty ?? b.currentQty ?? 0);
     const requestedQtyRaw = Number(b.requested_qty ?? b.requestedQty ?? 0);
     const requestedQty = Number.isFinite(requestedQtyRaw) && requestedQtyRaw > 0 ? requestedQtyRaw : 0;
@@ -19721,7 +19844,7 @@ app.post('/api/packing-purchase-requests', (req, res) => {
       });
     }
 
-    const id = `PR-PK-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`;
+    const id = `PR-PK-${shortUid()}-${Math.floor(10 + Math.random() * 89)}`;
     const category = String(b.category || 'Packing Material').trim();
     const currentQty = Number(b.current_qty ?? b.currentQty ?? 0);
     const requestedQtyRaw = Number(b.requested_qty ?? b.requestedQty ?? 0);

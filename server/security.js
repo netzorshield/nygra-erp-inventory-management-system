@@ -11,7 +11,13 @@
 //  6. Duplicate-submit / idempotency guard (double-click and network-retry safe).
 // =============================================================================
 import crypto from 'node:crypto';
-import { isPlannerSuperAdminOrAdmin } from '../src/utils/productionPlannerRbac.js';
+import {
+  isPlannerSuperAdminOrAdmin,
+  isChemicalCustodianUser,
+  isPackingCustodianUser,
+  isMainGodownFgTeamUser,
+  isProductionTeamUser
+} from '../src/utils/productionPlannerRbac.js';
 import { canExportCsv, getStoreProcurementRestriction } from '../src/utils/granularPermissions.js';
 import { resolveDashboardRoleKey } from '../src/utils/roleDashboardLayouts.js';
 
@@ -517,8 +523,51 @@ export function createSecurity({ getDb, isSuperAdminUser, sanitizeUser, isProduc
     return false;
   }
 
+  // Department membership for write rules below. A Super Admin can widen any account through
+  // the granular permission matrix (override enabled + the section's can_write / named switch).
+  function granted(user, section, ...keys) {
+    if (!user?.id) return false;
+    try {
+      const row = db()
+        .prepare('SELECT override_enabled, permissions_json FROM user_granular_permissions WHERE user_id = ?')
+        .get(user.id);
+      if (!row?.override_enabled) return false;
+      const p = JSON.parse(row.permissions_json || '{}')[section] || {};
+      return ['can_write', ...keys].some((k) => Boolean(p[k]));
+    } catch {
+      return false;
+    }
+  }
+  const isPurchaseUser = (u) => {
+    if (!u || Number(u.is_active) === 0) return false;
+    const role = String(u.role_title || '').toLowerCase();
+    const cat = String(u.role_category || '').toLowerCase();
+    return role.includes('purchase manager') || role.includes('procurement manager') || cat.includes('procurement & purchase');
+  };
+  const chemTeam = (u) => isAdminOrAbove(u) || isChemicalCustodianUser(u) || granted(u, 'chemicals', 'edit_chemical_master', 'post_inward_grn');
+  const packTeam = (u) => isAdminOrAbove(u) || isPackingCustodianUser(u) || granted(u, 'packing');
+  const fgTeam = (u) => isAdminOrAbove(u) || isMainGodownFgTeamUser(u) || granted(u, 'finished_goods');
+  const productionTeam = (u) =>
+    isAdminOrAbove(u) || isProductionTeamUser(u) || granted(u, 'operations', 'create_production_batch', 'edit_master_formulas');
+  const WRITE = ['POST', 'PUT', 'PATCH', 'DELETE'];
+
   // [methods ('*' = any), path regex, predicate(actor, req), message]
   const ROUTE_POLICY = [
+    // ---- Department masters & registers: only the owning department (plus Admin / Super Admin)
+    [WRITE, /^\/api\/chemicals(\/|$)/, chemTeam, 'Only the Chemicals godown team can change the chemical catalog.'],
+    [WRITE, /^\/api\/grns(\/|$)/, (u) => chemTeam(u) || isPurchaseUser(u), 'Only the Chemicals godown team or Purchase can post goods receipts.'],
+    [WRITE, /^\/api\/(packing-catalog|packaging-bom-kits|packing-unit-weights|stickers)(\/|$)/, packTeam, 'Only the Packing Materials team can change packing masters and sticker orders.'],
+    [WRITE, /^\/api\/(fg-catalog|fg-channel-options)(\/|$)/, fgTeam, 'Only the Main Godown FG team can change the FG catalog and despatch channels.'],
+    [['POST'], /^\/api\/despatch-forms\/receive\/?$/, (u) => fgTeam(u) || isSubGodownStaffUser(u), 'Only the FG or receiving Sub-Godown team can receive a despatch.'],
+    [['PATCH'], /^\/api\/despatch-forms\/[^/]+\/signatures\/?$/, (u) => fgTeam(u) || isSubGodownStaffUser(u), 'Only the FG or receiving Sub-Godown team can sign a despatch form.'],
+    [WRITE, /^\/api\/despatch-forms(\/|$)/, fgTeam, 'Only the Main Godown FG team can raise or change inter-godown despatch forms.'],
+    [WRITE, /^\/api\/(production-formulas|production-batches-v2|batches)(\/|$)/, productionTeam, 'Only the Production team can change formulas and production batches.'],
+    [['POST'], /^\/api\/product-master\/[^/]+\/issue-run\/?$/, productionTeam, 'Only the Production team can issue a production run.'],
+    [['POST'], /^\/api\/erp\/reconcile-sync\/?$/, isAdminOrAbove, 'Formula and product master re-sync is restricted to Admin and Super Admin accounts.'],
+    [['POST'], /^\/api\/ingredient-purchase-requests\/?$/, (u) => chemTeam(u) || isPurchaseUser(u), 'Chemical purchase requests are raised by the Chemicals godown team or Purchase.'],
+    [['POST'], /^\/api\/packing-purchase-requests\/?$/, (u) => packTeam(u) || isPurchaseUser(u), 'Packing purchase requests are raised by the Packing Materials team or Purchase.'],
+    [WRITE, /^\/api\/chemical-vendors(\/|$)/, (u) => chemTeam(u) || isPurchaseUser(u) || granted(u, 'procurement', 'manage_chemical_vendors', 'rename_vendor_names'), 'Only Purchase or the Chemicals godown team can change chemical vendors.'],
+    [WRITE, /^\/api\/packing-vendors(\/|$)/, (u) => packTeam(u) || isPurchaseUser(u) || granted(u, 'procurement', 'manage_packing_vendors', 'rename_vendor_names'), 'Only Purchase or the Packing Materials team can change packing vendors.'],
     [['POST'], /^\/api\/users\/?$/, isSA, 'Only Super Admin accounts can create users.'],
     [['DELETE'], /^\/api\/users\/[^/]+\/?$/, isSA, 'Only Super Admin accounts can delete users.'],
     [['PATCH'], /^\/api\/users\/[^/]+\/status\/?$/, isSA, 'Only Super Admin accounts can activate or deactivate users.'],
