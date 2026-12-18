@@ -6,6 +6,19 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { installErpFetchInterceptor } from './utils/apiClient.js';
 import { queryClient } from './utils/queryClient.js';
 
+// Vercel also serves every build at its own address (…-<hash>.vercel.app). The API only
+// accepts sign-ins from the main address, so send anyone who lands on a build address
+// there before anything else runs. Aliases containing extra hyphens (…-netzors-projects,
+// …-git-main-…) are not matched and stay as they are.
+const CANONICAL_ORIGIN = 'https://nygra-erp-inventory-management-syst.vercel.app';
+if (
+  import.meta.env.PROD &&
+  typeof window !== 'undefined' &&
+  /^nygra-erp-inventory-management-system-[a-z0-9]+\.vercel\.app$/.test(window.location.hostname)
+) {
+  window.location.replace(CANONICAL_ORIGIN + window.location.pathname + window.location.search + window.location.hash);
+}
+
 installErpFetchInterceptor();
 
 function extractFailingComponentName(componentStack) {
