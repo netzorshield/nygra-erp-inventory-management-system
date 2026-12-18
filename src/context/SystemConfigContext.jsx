@@ -9,6 +9,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { apiFetch } from '../utils/apiClient.js';
+import { buildFormRules, resolveCustomFieldOptions } from '../utils/formFieldCatalog.js';
 
 const FALLBACK_CONFIG = {
   branding: {
@@ -388,16 +389,31 @@ export function useSystemConfig() {
 }
 
 /**
+ * Field rules the Studio set for one form (see utils/formFieldCatalog.js):
+ * rule/isHidden/isReadOnly/isRequired/label per standard field, the custom fields
+ * (select options resolved from central dropdown lists), withCustomDefaults and validate.
+ */
+export function useFormRules(formKey) {
+  const { getFormSchema, dropdowns } = useSystemConfig();
+  const schema = getFormSchema(formKey);
+  return useMemo(() => buildFormRules(formKey, schema, dropdowns), [formKey, schema, dropdowns]);
+}
+
+/**
  * Reusable Drop-in Component to Render No-Code Custom Fields for Any ERP Form
  */
-export function DynamicCustomFields({ formKey, values = {}, onChange, customFieldsOverride = null }) {
-  const { getFormSchema, t } = useSystemConfig();
+export function DynamicCustomFields({ formKey, values = {}, onChange, customFieldsOverride = null, dropdownsOverride = null }) {
+  const { getFormSchema, dropdowns, t } = useSystemConfig();
   const schema = getFormSchema(formKey);
-  const customFields = Array.isArray(customFieldsOverride)
+  const optionLists = dropdownsOverride || dropdowns || {};
+  const rawFields = Array.isArray(customFieldsOverride)
     ? customFieldsOverride
     : Array.isArray(schema?.customFields)
       ? schema.customFields
       : [];
+  const customFields = rawFields.map((cf) =>
+    cf.type === 'select' ? { ...cf, options: resolveCustomFieldOptions(cf, optionLists) } : cf
+  );
 
   if (customFields.length === 0) return null;
 
@@ -414,7 +430,12 @@ export function DynamicCustomFields({ formKey, values = {}, onChange, customFiel
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {customFields.map((cf) => {
-          const currentVal = values[cf.key] !== undefined ? values[cf.key] : cf.defaultValue || '';
+          const currentVal =
+            values[cf.key] !== undefined
+              ? values[cf.key]
+              : cf.type === 'select'
+                ? cf.defaultValue || (cf.options || [])[0] || ''
+                : cf.defaultValue || '';
           return (
             <div key={cf.id || cf.key}>
               <label className="block text-[11px] font-bold text-slate-700 mb-1">

@@ -24,6 +24,16 @@ import {
 import { useSystemConfig, applyThemeAndBrandingToDom, DynamicCustomFields } from '../context/SystemConfigContext.jsx';
 import { isSuperAdminUser } from './SystemLogsView.jsx';
 import { ROLE_LAYOUT_EDITOR_NAV_ID } from '../utils/roleDashboardLayouts.js';
+import SuperAdminDashboardWidgetsPanel from './enterprise-studio/SuperAdminDashboardWidgetsPanel.jsx';
+import { FORM_FIELD_CATALOG, FIELD_RULES, catalogStandardFields } from '../utils/formFieldCatalog.js';
+
+// Central dropdown lists and where each one is used in the ERP.
+const DROPDOWN_LISTS = [
+  { key: 'paymentModes', label: 'Payment Modes & Credit Terms', builtInUse: 'Chemical Purchase Order → Payment Terms suggestions' },
+  { key: 'taxCategories', label: 'GST & Tax Slab Categories', builtInUse: '' },
+  { key: 'qcStatusTags', label: 'Lab QC & Quarantine Status Tags', builtInUse: '' },
+  { key: 'dispatchChannels', label: 'Outward Dispatch & Sales Channels', builtInUse: '' }
+];
 
 const AVAILABLE_ICONS = [
   'LayoutGrid',
@@ -60,6 +70,7 @@ export default function SystemCustomizerView({
   onChangeControlledConfig = null,
   onOpenRoleCanvas = null,
   onPublishUnified = null,
+  roleStore = null,
   unifiedSaving = false
 }) {
   const isSuperAdmin = isSuperAdminUser(currentUser);
@@ -88,7 +99,6 @@ export default function SystemCustomizerView({
   const [localTermDraft, setLocalTermDraft] = useState(config.terminology);
   const [localFormsDraft, setLocalFormsDraft] = useState(config.forms);
   const [localDropdownsDraft, setLocalDropdownsDraft] = useState(config.dropdowns);
-  const [localWidgetsDraft, setLocalWidgetsDraft] = useState(config.dashboardWidgets);
 
   const brandingDraft = isControlled ? (controlledConfig.branding || config.branding) : localBrandingDraft;
   const themeDraft = isControlled ? (controlledConfig.theme || config.theme) : localThemeDraft;
@@ -98,9 +108,6 @@ export default function SystemCustomizerView({
   const termDraft = isControlled ? (controlledConfig.terminology || {}) : localTermDraft;
   const formsDraft = isControlled ? (controlledConfig.forms || {}) : localFormsDraft;
   const dropdownsDraft = isControlled ? (controlledConfig.dropdowns || {}) : localDropdownsDraft;
-  const widgetsDraft = isControlled
-    ? [...(controlledConfig.dashboardWidgets || [])].sort((a, b) => Number(a.order || 0) - Number(b.order || 0))
-    : localWidgetsDraft;
 
   const setBrandingDraft = (next) =>
     isControlled ? onChangeControlledConfig({ branding: next }) : setLocalBrandingDraft(next);
@@ -114,12 +121,9 @@ export default function SystemCustomizerView({
     isControlled ? onChangeControlledConfig({ forms: next }) : setLocalFormsDraft(next);
   const setDropdownsDraft = (next) =>
     isControlled ? onChangeControlledConfig({ dropdowns: next }) : setLocalDropdownsDraft(next);
-  const setWidgetsDraft = (next) =>
-    isControlled ? onChangeControlledConfig({ dashboardWidgets: next }) : setLocalWidgetsDraft(next);
 
   // Drag-and-drop state
   const [dragNavIdx, setDragNavIdx] = useState(null);
-  const [dragWidgetIdx, setDragWidgetIdx] = useState(null);
 
   // Terminology new entry state
   const [newTermKey, setNewTermKey] = useState('');
@@ -134,7 +138,8 @@ export default function SystemCustomizerView({
     type: 'text',
     required: false,
     defaultValue: '',
-    optionsText: ''
+    optionsText: '',
+    optionsSource: ''
   });
   const [newDropdownOption, setNewDropdownOption] = useState('');
   const [sandboxValues, setSandboxValues] = useState({});
@@ -149,9 +154,6 @@ export default function SystemCustomizerView({
     setLocalTermDraft(config.terminology || {});
     setLocalFormsDraft(config.forms || {});
     setLocalDropdownsDraft(config.dropdowns || {});
-    setLocalWidgetsDraft(
-      [...(config.dashboardWidgets || [])].sort((a, b) => Number(a.order || 0) - Number(b.order || 0))
-    );
   }, [config, isControlled]);
 
   const showNotice = (type, text) => {
@@ -281,28 +283,6 @@ export default function SystemCustomizerView({
     }
   };
 
-  const handleSaveDashboardWidgets = async () => {
-    try {
-      const ordered = widgetsDraft.map((w, idx) => ({ ...w, order: idx + 1 }));
-      const summary = `Updated Super Admin Monitoring Dashboard widget layout (${ordered.filter((w) => w.enabled).length} active)`;
-      if (isControlled && onPublishUnified) {
-        setWidgetsDraft(ordered);
-        const res = await onPublishUnified(summary);
-        showNotice('ok', `Published unified snapshot v${res?.activeVersion || ''} (Dashboard Widget Layout)!`);
-        return;
-      }
-      const res = await updateSystemConfig(
-        { dashboardWidgets: ordered },
-        'DASHBOARD_LAYOUT',
-        summary,
-        currentUser
-      );
-      showNotice('ok', `Published Dashboard Widget Layout (v${res.version})!`);
-    } catch (err) {
-      showNotice('err', err.message);
-    }
-  };
-
   const handleRollback = async (targetVer) => {
     if (!window.confirm(`Restore entire ERP configuration to version v${targetVer}?`)) return;
     try {
@@ -332,26 +312,23 @@ export default function SystemCustomizerView({
     setNavDraft(copy.map((item, i) => ({ ...item, order: i + 1 })));
   };
 
-  // Drag-and-Drop Reorder Helpers for Dashboard Widgets
-  const moveWidgetItem = (fromIdx, toIdx) => {
-    if (toIdx < 0 || toIdx >= widgetsDraft.length || fromIdx === toIdx) return;
-    const copy = [...widgetsDraft];
-    const [moved] = copy.splice(fromIdx, 1);
-    copy.splice(toIdx, 0, moved);
-    setWidgetsDraft(copy.map((item, i) => ({ ...item, order: i + 1 })));
-  };
-
   // Form Builder Helpers
+  const activeCatalog = FORM_FIELD_CATALOG[selectedFormKey] || null;
   const activeFormSchema = formsDraft[selectedFormKey] || {
-    title: selectedFormKey,
+    title: activeCatalog?.title || selectedFormKey,
     standardFields: [],
     customFields: []
   };
+  // Only fields that really exist on the form are listed; rules a field cannot take are locked.
+  const activeStandardFields = catalogStandardFields(selectedFormKey, activeFormSchema.standardFields || []);
 
   const updateStandardFieldRule = (fieldKey, prop, val) => {
-    const updatedFields = (activeFormSchema.standardFields || []).map((f) =>
-      f.key === fieldKey ? { ...f, [prop]: val } : f
-    );
+    const meta = activeStandardFields.find((f) => f.key === fieldKey);
+    if (prop === 'rule' && meta && Array.isArray(meta.allowed) && !meta.allowed.includes(val)) return;
+    const updatedFields = activeStandardFields.map((f) => {
+      const next = { key: f.key, label: f.label, rule: f.rule };
+      return f.key === fieldKey ? { ...next, [prop]: val } : next;
+    });
     setFormsDraft({
       ...formsDraft,
       [selectedFormKey]: { ...activeFormSchema, standardFields: updatedFields }
@@ -370,8 +347,17 @@ export default function SystemCustomizerView({
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '_')
         .replace(/^_|_$/g, '');
+    const optionsSource = newCustomField.type === 'select' ? newCustomField.optionsSource : '';
+    if (newCustomField.type === 'select' && !optionsSource && !newCustomField.optionsText.trim()) {
+      showNotice('err', 'Enter the dropdown options, or pick a central dropdown list.');
+      return;
+    }
+    if ((activeFormSchema.customFields || []).some((cf) => cf.key === key) || activeStandardFields.some((f) => f.key === key)) {
+      showNotice('err', `A field with the key "${key}" already exists on this form.`);
+      return;
+    }
     const options =
-      newCustomField.type === 'select'
+      newCustomField.type === 'select' && !optionsSource
         ? newCustomField.optionsText
             .split(',')
             .map((s) => s.trim())
@@ -384,7 +370,8 @@ export default function SystemCustomizerView({
       type: newCustomField.type,
       required: newCustomField.required,
       defaultValue: newCustomField.defaultValue,
-      options
+      options,
+      ...(optionsSource ? { optionsSource } : {})
     };
     setFormsDraft({
       ...formsDraft,
@@ -393,7 +380,7 @@ export default function SystemCustomizerView({
         customFields: [...(activeFormSchema.customFields || []), nextField]
       }
     });
-    setNewCustomField({ label: '', key: '', type: 'text', required: false, defaultValue: '', optionsText: '' });
+    setNewCustomField({ label: '', key: '', type: 'text', required: false, defaultValue: '', optionsText: '', optionsSource: '' });
   };
 
   const handleDeleteCustomField = (fieldId) => {
@@ -408,6 +395,19 @@ export default function SystemCustomizerView({
 
   // Dropdown Manager Helpers
   const activeDropdownList = dropdownsDraft[selectedDropdownKey] || [];
+  const selectedDropdownUsage = (() => {
+    const uses = [];
+    const builtIn = DROPDOWN_LISTS.find((d) => d.key === selectedDropdownKey)?.builtInUse;
+    if (builtIn) uses.push(builtIn);
+    Object.entries(formsDraft || {}).forEach(([formKey, schema]) => {
+      (schema?.customFields || []).forEach((cf) => {
+        if (cf.type === 'select' && cf.optionsSource === selectedDropdownKey) {
+          uses.push(`${schema.title || FORM_FIELD_CATALOG[formKey]?.title || formKey} → ${cf.label}`);
+        }
+      });
+    });
+    return uses;
+  })();
 
   const handleAddDropdownOption = () => {
     const label = newDropdownOption.trim();
@@ -1164,13 +1164,18 @@ export default function SystemCustomizerView({
                 onChange={(e) => setSelectedFormKey(e.target.value)}
                 className="px-3 py-2 rounded-xl border border-indigo-300 bg-indigo-50/50 text-xs font-black text-indigo-950"
               >
-                {Object.entries(formsDraft).map(([k, f]) => (
+                {Object.entries(FORM_FIELD_CATALOG).map(([k, meta]) => (
                   <option key={k} value={k}>
-                    {f.title || k}
+                    {formsDraft[k]?.title || meta.title}
                   </option>
                 ))}
               </select>
             </div>
+            {activeCatalog?.usedIn && (
+              <div className="text-[11px] font-semibold text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" data-form-used-in={selectedFormKey}>
+                Applies to: <span className="font-black text-slate-900">{activeCatalog.usedIn}</span>
+              </div>
+            )}
 
             {/* Standard Fields Rules Table */}
             <div className="space-y-2">
@@ -1178,8 +1183,8 @@ export default function SystemCustomizerView({
                 Standard Fields Visibility &amp; Validation Rules
               </div>
               <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden text-xs">
-                {(activeFormSchema.standardFields || []).map((sf) => (
-                  <div key={sf.key} className="p-3 bg-white flex flex-wrap items-center justify-between gap-2">
+                {activeStandardFields.map((sf) => (
+                  <div key={sf.key} data-std-field={sf.key} className="p-3 bg-white flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <input
                         type="text"
@@ -1188,14 +1193,21 @@ export default function SystemCustomizerView({
                         className="font-bold text-slate-900 border-b border-transparent hover:border-slate-300 focus:border-indigo-500 focus:outline-none"
                       />
                       <div className="text-[10px] font-mono text-slate-400">field: {sf.key}</div>
+                      {sf.lockReason && (
+                        <div className="text-[10px] font-semibold text-amber-700">Locked: {sf.lockReason}</div>
+                      )}
                     </div>
                     <div className="flex items-center gap-1">
-                      {['required', 'visible', 'readonly', 'hidden'].map((rule) => (
+                      {FIELD_RULES.map((rule) => {
+                        const ruleAllowed = !Array.isArray(sf.allowed) || sf.allowed.includes(rule);
+                        return (
                         <button
                           key={rule}
                           type="button"
+                          disabled={!ruleAllowed}
+                          title={ruleAllowed ? '' : sf.lockReason || 'Not available for this field'}
                           onClick={() => updateStandardFieldRule(sf.key, 'rule', rule)}
-                          className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase cursor-pointer ${
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase cursor-pointer disabled:cursor-not-allowed disabled:opacity-30 ${
                             sf.rule === rule
                               ? rule === 'required'
                                 ? 'bg-indigo-600 text-white'
@@ -1207,7 +1219,8 @@ export default function SystemCustomizerView({
                         >
                           {rule}
                         </button>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 ))}
@@ -1235,7 +1248,11 @@ export default function SystemCustomizerView({
                       )}
                       <div className="text-[10px] font-mono text-slate-500 mt-0.5">
                         jsonKey: customFields.{cf.key}{' '}
-                        {cf.options?.length ? `• Options: [${cf.options.join(', ')}]` : ''}
+                        {cf.optionsSource
+                          ? `• Options from central list: ${DROPDOWN_LISTS.find((d) => d.key === cf.optionsSource)?.label || cf.optionsSource}`
+                          : cf.options?.length
+                            ? `• Options: [${cf.options.join(', ')}]`
+                            : ''}
                       </div>
                     </div>
                     <button
@@ -1280,13 +1297,30 @@ export default function SystemCustomizerView({
                   />
                 </div>
                 {newCustomField.type === 'select' && (
-                  <input
-                    type="text"
-                    placeholder="Comma-separated dropdown options (e.g. Option A, Option B, Option C)"
-                    value={newCustomField.optionsText}
-                    onChange={(e) => setNewCustomField({ ...newCustomField, optionsText: e.target.value })}
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-300 text-xs bg-white"
-                  />
+                  <div className="space-y-2">
+                    <select
+                      data-cf-options-source
+                      value={newCustomField.optionsSource}
+                      onChange={(e) => setNewCustomField({ ...newCustomField, optionsSource: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-300 text-xs bg-white font-bold"
+                    >
+                      <option value="">Type my own options</option>
+                      {DROPDOWN_LISTS.map((d) => (
+                        <option key={d.key} value={d.key}>
+                          Use central list: {d.label}
+                        </option>
+                      ))}
+                    </select>
+                    {!newCustomField.optionsSource && (
+                      <input
+                        type="text"
+                        placeholder="Comma-separated dropdown options (e.g. Option A, Option B, Option C)"
+                        value={newCustomField.optionsText}
+                        onChange={(e) => setNewCustomField({ ...newCustomField, optionsText: e.target.value })}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-300 text-xs bg-white"
+                      />
+                    )}
+                  </div>
                 )}
                 <div className="flex items-center justify-between">
                   <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
@@ -1317,6 +1351,7 @@ export default function SystemCustomizerView({
                 values={sandboxValues}
                 onChange={setSandboxValues}
                 customFieldsOverride={activeFormSchema.customFields}
+                dropdownsOverride={dropdownsDraft}
               />
             </div>
           </div>
@@ -1336,11 +1371,23 @@ export default function SystemCustomizerView({
                 onChange={(e) => setSelectedDropdownKey(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-black bg-slate-50"
               >
-                <option value="paymentModes">Payment Modes &amp; Credit Terms</option>
-                <option value="taxCategories">GST &amp; Tax Slab Categories</option>
-                <option value="qcStatusTags">Lab QC &amp; Quarantine Status Tags</option>
-                <option value="dispatchChannels">Outward Dispatch &amp; Sales Channels</option>
+                {DROPDOWN_LISTS.map((d) => (
+                  <option key={d.key} value={d.key}>{d.label}</option>
+                ))}
               </select>
+
+              <div className="text-[11px] rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 space-y-0.5" data-dropdown-used-in={selectedDropdownKey}>
+                <div className="font-black uppercase tracking-wider text-slate-500 text-[10px]">Used in</div>
+                {selectedDropdownUsage.length > 0 ? (
+                  selectedDropdownUsage.map((use) => (
+                    <div key={use} className="font-semibold text-slate-800">• {use}</div>
+                  ))
+                ) : (
+                  <div className="text-slate-500">
+                    Not used by any form yet. Pick it as the option list of a Dropdown custom field in the Forms panel.
+                  </div>
+                )}
+              </div>
 
               <div className="space-y-2 max-h-80 overflow-y-auto">
                 {activeDropdownList.map((opt) => (
@@ -1408,104 +1455,12 @@ export default function SystemCustomizerView({
           TAB 5: DYNAMIC DASHBOARD & WIDGET LAYOUT BUILDER
          ===================================================================== */}
       {activeTab === 'dashboard' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-black text-slate-900">
-                Dynamic Dashboard &amp; Widget Layout Builder
-              </h2>
-              <p className="text-xs text-slate-500">
-                Drag-and-drop to reorder the Super Admin Monitoring Dashboard widget sections and toggle which blocks render by default.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {isSuperAdmin && (onOpenRoleCanvas || onNavigateNav) && (
-                <button
-                  type="button"
-                  onClick={() => (onOpenRoleCanvas ? onOpenRoleCanvas() : onNavigateNav(ROLE_LAYOUT_EDITOR_NAV_ID))}
-                  className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black inline-flex items-center gap-2 cursor-pointer"
-                >
-                  <LayoutGrid className="w-4 h-4" />
-                  <span>Open Per-Role Dashboard Canvas</span>
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={saving}
-                onClick={handleSaveDashboardWidgets}
-                className="px-5 py-2.5 rounded-xl bg-[#0F3460] hover:bg-[#0B2545] text-white text-xs font-black inline-flex items-center gap-2 cursor-pointer"
-              >
-                <Save className="w-4 h-4" />
-                <span>{saving ? 'Saving...' : 'Publish Dashboard Widget Order'}</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="space-y-2.5">
-            {widgetsDraft.map((w, idx) => (
-              <div
-                key={w.id}
-                draggable
-                onDragStart={() => setDragWidgetIdx(idx)}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={() => {
-                  if (dragWidgetIdx !== null) moveWidgetItem(dragWidgetIdx, idx);
-                  setDragWidgetIdx(null);
-                }}
-                className={`p-4 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
-                  w.enabled ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-200/60 opacity-60'
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <GripVertical className="w-4 h-4 text-slate-400 cursor-grab" />
-                  <span className="w-6 h-6 rounded-lg bg-indigo-50 text-indigo-800 font-mono text-xs font-black flex items-center justify-center">
-                    {idx + 1}
-                  </span>
-                  <div>
-                    <div className="text-xs font-black text-slate-900">{w.title}</div>
-                    <div className="text-[10px] font-mono text-slate-400">
-                      Widget ID: {w.id} • Category: {w.category}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={idx === 0}
-                    onClick={() => moveWidgetItem(idx, idx - 1)}
-                    className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
-                  >
-                    <ArrowUp className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={idx === widgetsDraft.length - 1}
-                    onClick={() => moveWidgetItem(idx, idx + 1)}
-                    className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
-                  >
-                    <ArrowDown className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = [...widgetsDraft];
-                      next[idx] = { ...w, enabled: !w.enabled };
-                      setWidgetsDraft(next);
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-black cursor-pointer ${
-                      w.enabled
-                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                        : 'bg-slate-200 text-slate-600'
-                    }`}
-                  >
-                    {w.enabled ? 'Visible on Dashboard' : 'Hidden'}
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+        <SuperAdminDashboardWidgetsPanel
+          roleStore={roleStore}
+          onOpenRoleCanvas={onOpenRoleCanvas}
+          onPublish={isControlled && onPublishUnified ? onPublishUnified : null}
+          saving={saving}
+        />
       )}
 
       {/* =====================================================================

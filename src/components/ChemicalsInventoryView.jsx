@@ -2905,7 +2905,8 @@ export function ChemicalsInventoryView({
                 eta: poEta,
                 st: 'Ordered',
                 by_role: currentUser?.role_title || poPayload.authorized_role || poPayload.by_role,
-                by_user: currentUser?.full_name || poPayload.authorized_by || poPayload.by_user
+                by_user: currentUser?.full_name || poPayload.authorized_by || poPayload.by_user,
+                custom_fields: poPayload.custom_fields || {}
               });
             }
             setPoModal((p) => ({

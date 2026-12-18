@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { isSuperAdminUser } from './SystemLogsView.jsx';
 import { apiUrl } from '../utils/apiClient.js';
+import { DynamicCustomFields, useFormRules } from '../context/SystemConfigContext.jsx';
 import { UserAvatar, readProfileImageFile } from './UserAvatar.jsx';
 import {
   CATEGORY_META,
@@ -90,6 +91,8 @@ export function AdminConsoleView({
   const [selectedMemberDetail, setSelectedMemberDetail] = React.useState(null);
   const [isEditingMember, setIsEditingMember] = React.useState(false);
   const [editMemberForm, setEditMemberForm] = React.useState(null);
+  // Studio-controlled rules (Enterprise Configuration Studio → Forms → Staff & User Onboarding).
+  const memberRules = useFormRules('userOnboarding');
   const [editProfileError, setEditProfileError] = React.useState('');
   const [editProfileNotice, setEditProfileNotice] = React.useState('');
   const [savingProfile, setSavingProfile] = React.useState(false);
@@ -1764,6 +1767,11 @@ export function AdminConsoleView({
                       setEditProfileError(editIdValidation.error);
                       return;
                     }
+                    const memberRuleError = memberRules.validate(editMemberForm, editMemberForm.custom_fields || {});
+                    if (memberRuleError) {
+                      setEditProfileError(memberRuleError);
+                      return;
+                    }
                     setSavingProfile(true);
                     try {
                       const { confirm_password, id_other_label, current_password, ...rest } = editMemberForm;
@@ -1772,7 +1780,8 @@ export function AdminConsoleView({
                         ...rest,
                         ...(isOwnPwdChange ? { current_password, require_current_password: true } : {}),
                         id_type: serializeStoredIdType(editMemberForm.id_type, id_other_label),
-                        id_number: editIdValidation.normalizedNumber
+                        id_number: editIdValidation.normalizedNumber,
+                        custom_fields: memberRules.withCustomDefaults(editMemberForm.custom_fields || {})
                       };
                       const res = await onUpdateUser(editMemberForm.id, payload);
                       if (res && res.error) {
@@ -1866,7 +1875,7 @@ export function AdminConsoleView({
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Full Name
+                    {memberRules.label('full_name', 'Full Name')}
                   </label>
                   <input
                     type="text"
@@ -1916,10 +1925,11 @@ export function AdminConsoleView({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Phone Number
+                      {memberRules.label('phone', 'Phone Number')} *
                     </label>
                     <input
                       type="text"
+                      required
                       value={editMemberForm.phone || ''}
                       onChange={(e) =>
                         setEditMemberForm({ ...editMemberForm, phone: e.target.value })
@@ -2046,12 +2056,15 @@ export function AdminConsoleView({
                       className="w-full rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs"
                     />
                   </div>
+                  {!memberRules.isHidden('bank_account_no') && (
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Account No
+                      {memberRules.label('bank_account_no', 'Account No')}{memberRules.isRequired('bank_account_no') ? ' *' : ''}
                     </label>
                     <input
                       type="text"
+                      data-field="bank_account_no"
+                      readOnly={memberRules.isReadOnly('bank_account_no')}
                       value={editMemberForm.bank_account_no || ''}
                       onChange={(e) =>
                         setEditMemberForm({
@@ -2059,9 +2072,10 @@ export function AdminConsoleView({
                           bank_account_no: e.target.value
                         })
                       }
-                      className="w-full rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs"
+                      className="w-full rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs read-only:bg-slate-100"
                     />
                   </div>
+                  )}
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       IFSC
@@ -2086,12 +2100,12 @@ export function AdminConsoleView({
                     editMemberForm.id_other_label
                   );
                   return (
-                    <div className="rounded-xl bg-slate-50/80 border border-slate-200/90 p-3 space-y-2.5">
+                    <div className={`rounded-xl bg-slate-50/80 border border-slate-200/90 p-3 space-y-2.5 ${memberRules.isHidden('id_number') ? 'hidden' : ''}`}>
                       <div className="flex items-center justify-between">
                         <label className="block text-xs font-bold text-slate-800">
-                          Government ID Card
+                          Government ID Card{memberRules.isRequired('id_number') ? ' *' : ''}
                         </label>
-                        {editIdSelected && (
+                        {editIdSelected && !memberRules.isReadOnly('id_number') && (
                           <button
                             type="button"
                             onClick={() =>
@@ -2115,6 +2129,7 @@ export function AdminConsoleView({
                           </label>
                           <select
                             value={editMemberForm.id_type || ''}
+                            disabled={memberRules.isReadOnly('id_number')}
                             onChange={(e) => {
                               const nextType = e.target.value;
                               setEditMemberForm({
@@ -2140,7 +2155,7 @@ export function AdminConsoleView({
                           </label>
                           <input
                             type="text"
-                            disabled={!editIdSelected}
+                            disabled={!editIdSelected || memberRules.isReadOnly('id_number')}
                             inputMode={editIdMeta?.inputMode || 'text'}
                             maxLength={editIdMeta?.maxLength || 32}
                             placeholder={editIdSelected ? (editIdMeta?.placeholder || 'Enter ID number') : 'Select ID type first'}
@@ -2177,6 +2192,12 @@ export function AdminConsoleView({
                     </div>
                   );
                 })()}
+
+                <DynamicCustomFields
+                  formKey="userOnboarding"
+                  values={editMemberForm.custom_fields || {}}
+                  onChange={(next) => setEditMemberForm((prev) => ({ ...prev, custom_fields: next }))}
+                />
 
                 {/* LOGIN CREDENTIALS & CHANGE PASSWORD SECTION */}
                 <div className="rounded-xl bg-slate-50/80 border border-slate-200/90 p-3.5 space-y-2.5">

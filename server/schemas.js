@@ -136,12 +136,19 @@ const userProfileFields = {
   username: optText(60)
 };
 
+// Values of Studio custom fields (Enterprise Configuration Studio → Dynamic Forms).
+// server.js sanitizeCustomFieldsJson bounds keys and sizes before storing.
+const customFieldValues = z
+  .record(z.string().max(60), z.union([z.string().max(500), z.number(), z.boolean()]))
+  .optional();
+
 const createUserSchema = z
   .object({
     ...userProfileFields,
     full_name: text(160).min(1, 'is required'),
     phone: text(40).min(1, 'is required'),
-    password: optText(256)
+    password: optText(256),
+    custom_fields: customFieldValues
   })
   .strip();
 
@@ -153,7 +160,8 @@ const updateUserSchema = z
     current_password: optText(256),
     require_current_password: optFlag,
     threshold_scope: optText(60),
-    can_edit_thresholds: optFlag
+    can_edit_thresholds: optFlag,
+    custom_fields: customFieldValues
   })
   .strip();
 
@@ -203,6 +211,7 @@ const godownOpSchema = z
     packingNo: optText(120),
     packing_number: optText(120),
     autoReceive: optFlag,
+    custom_fields: customFieldValues,
     updated_by: optText(160),
     calibration_method: optText(120),
     sample_count: optNonNeg,
@@ -507,7 +516,8 @@ const formSchemaEntry = z
             type: z.enum(['text', 'number', 'select', 'date', 'toggle']),
             required: z.boolean().optional(),
             defaultValue: optSafePlainText(240),
-            options: z.array(safePlainText(120)).max(60).optional()
+            options: z.array(safePlainText(120)).max(60).optional(),
+            optionsSource: optSafePlainText(80)
           })
           .strip()
       )
