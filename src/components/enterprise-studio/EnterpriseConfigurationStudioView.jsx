@@ -129,6 +129,13 @@ export default function EnterpriseConfigurationStudioView({
 
   const handlePublishUnified = useCallback(
     async (explicitSummary = '', { forceOverwrite = false } = {}) => {
+      // Publishing with nothing changed used to mint an empty "Snapshot refresh" version
+      // that cluttered the rollback history.
+      if (!forceOverwrite && !hasAnyUnsavedChanges) {
+        const err = new Error('Nothing to publish: there are no unsaved changes.');
+        showNotice('warn', err.message);
+        throw err;
+      }
       try {
         const note = String(explicitSummary || changeSummaryInput || '').trim();
         const res = await publishUnified(note, { forceOverwrite });
@@ -143,7 +150,7 @@ export default function EnterpriseConfigurationStudioView({
         throw err;
       }
     },
-    [changeSummaryInput, publishUnified, activeVersion, showNotice]
+    [changeSummaryInput, publishUnified, activeVersion, showNotice, hasAnyUnsavedChanges]
   );
 
   const handleExecuteRollback = useCallback(
@@ -291,7 +298,7 @@ export default function EnterpriseConfigurationStudioView({
             </button>
             <button
               type="button"
-              onClick={() => handlePublishUnified('', { forceOverwrite: true })}
+              onClick={() => handlePublishUnified('', { forceOverwrite: true }).catch(() => {})}
               className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer"
             >
               Force Publish My Draft
@@ -387,8 +394,9 @@ export default function EnterpriseConfigurationStudioView({
             <button
               type="button"
               data-testid="studio-publish-btn"
-              disabled={publishingUnified}
-              onClick={() => handlePublishUnified()}
+              disabled={publishingUnified || !hasAnyUnsavedChanges}
+              title={hasAnyUnsavedChanges ? undefined : 'No unsaved changes to publish'}
+              onClick={() => handlePublishUnified().catch(() => {})}
               style={hasAnyUnsavedChanges ? { backgroundColor: primaryColor } : undefined}
               className={`px-4 py-2 rounded-xl text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shadow-xs transition disabled:opacity-50 ${
                 hasAnyUnsavedChanges ? 'hover:opacity-95 ring-2 ring-indigo-300/60' : 'bg-emerald-600 hover:bg-emerald-700'

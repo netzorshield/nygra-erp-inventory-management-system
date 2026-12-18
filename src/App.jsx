@@ -2226,10 +2226,18 @@ function AppWorkspace() {
     ]
     : [];
 
+  // Studio terminology rules (e.g. Godown -> Warehouse) apply to every team's menu, not
+  // only the Super Admin one. allSidebarItems is already translated above, and
+  // translating twice would re-apply a rule whose replacement contains the original.
+  const translateNavLabels = (items) =>
+    translateTerm ? items.map((item) => ({ ...item, label: translateTerm(item.label) })) : items;
+  const translatedScopedSidebarItems =
+    baseScopedSidebarItems === allSidebarItems ? baseScopedSidebarItems : translateNavLabels(baseScopedSidebarItems);
+
   const scopedSidebarWithReadOnlyVouchers =
     readOnlyVoucherSidebarItems.length > 0
-      ? [...baseScopedSidebarItems, ...readOnlyVoucherSidebarItems]
-      : baseScopedSidebarItems;
+      ? [...translatedScopedSidebarItems, ...translateNavLabels(readOnlyVoucherSidebarItems)]
+      : translatedScopedSidebarItems;
 
   // Apply Super Admin per-role saved module visibility & order to the active user's sidebar
   const roleOrderedSidebarItems = applyRoleModuleLayoutToSidebar(
@@ -2573,7 +2581,7 @@ function AppWorkspace() {
                                   }`}
                               />
                               <div className="flex-1 flex items-center justify-between gap-1.5 text-left min-w-0">
-                                <span className="truncate">{sub.label}</span>
+                                <span className="truncate">{translateTerm ? translateTerm(sub.label) : sub.label}</span>
                                 {isNestedFgLedgerParent && (
                                   <div className="flex items-center gap-1 shrink-0">
                                     <span
@@ -2714,7 +2722,7 @@ function AppWorkspace() {
                                 }`}
                             />
                             <div className="flex-1 flex items-center justify-between gap-1.5 text-left min-w-0">
-                              <span className="truncate">{sub.label}</span>
+                              <span className="truncate">{translateTerm ? translateTerm(sub.label) : sub.label}</span>
                               {displayCount !== null && displayCount !== undefined && (
                                 <span
                                   className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold shrink-0 ${isSubActive
@@ -2767,7 +2775,7 @@ function AppWorkspace() {
                                 }`}
                             />
                             <div className="flex-1 flex items-center justify-between gap-1.5 text-left min-w-0">
-                              <span className="truncate">{sub.label}</span>
+                              <span className="truncate">{translateTerm ? translateTerm(sub.label) : sub.label}</span>
                               {sub.count !== null && sub.count !== undefined && (
                                 <span
                                   className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold shrink-0 ${sub.isWarningBadge

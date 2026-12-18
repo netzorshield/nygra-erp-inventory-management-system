@@ -77,6 +77,14 @@ export function useEnterpriseStudioStore({
   const debounceTimersRef = useRef(new Map());
   const inFlightPatchRef = useRef(new Set());
   const pendingQueuedDocRef = useRef(new Map());
+  // The server snapshot the current global draft was started from. Publish sends this
+  // ETag, so a draft begun before another session published gets a 409 instead of
+  // silently replacing that session's work.
+  const draftBaseRef = useRef({ etag: '', version: 1 });
+  // Read through a ref so a config refresh elsewhere in the app does not give
+  // refreshUnifiedState a new identity and re-run the initial (draft-discarding) load.
+  const contextSystemConfigRef = useRef(contextSystemConfig);
+  contextSystemConfigRef.current = contextSystemConfig;
 
   serverMapRef.current = serverMap;
   draftsRef.current = draftsByRole;
@@ -114,7 +122,7 @@ export function useEnterpriseStudioStore({
           apiFetch('/api/system-config'),
           apiFetch('/api/role-dashboard-layouts').catch(() => ({ layouts: {} }))
         ]);
-        const sysCfg = sysRes?.config || contextSystemConfig;
+        const sysCfg = sysRes?.config || contextSystemConfigRef.current;
         const sysVer = Number(sysRes?.version || 1);
         const legacyVersions = Array.isArray(sysRes?.versions) ? sysRes.versions : [];
         const mappedSnapshots = legacyVersions.map((v) => ({
@@ -142,6 +150,9 @@ export function useEnterpriseStudioStore({
         setStudioError('');
         setActiveVersion(sysVer);
         setStudioEtag('');
+        if (!preserveDirtyDrafts || !isSystemDirtyRef.current) {
+          draftBaseRef.current = { etag: '', version: sysVer };
+        }
         setSystemVersion(sysVer);
         setSnapshots(mappedSnapshots);
         setAuditLogs(Array.isArray(sysRes?.auditLogs) ? sysRes.auditLogs : []);
@@ -173,7 +184,17 @@ export function useEnterpriseStudioStore({
 
         setLegacyFallbackMode(false);
         setStudioError('');
-        setActiveVersion(Number(res.activeVersion || 1));
+        const serverVersion = Number(res.activeVersion || 1);
+        const keepsDirtySystemDraft = preserveDirtyDrafts && isSystemDirtyRef.current;
+        if (!keepsDirtySystemDraft) {
+          draftBaseRef.current = { etag: res.etag || '', version: serverVersion };
+        } else if ((res.etag || '') !== draftBaseRef.current.etag) {
+          setStudioConflict(
+            `Another session published Snapshot v${serverVersion} while you had unsaved edits here. ` +
+              'Reload Server Snapshot to see it (your unsaved edits will be dropped), or Force Publish My Draft to replace it.'
+          );
+        }
+        setActiveVersion(serverVersion);
         setStudioEtag(res.etag || '');
         setSystemVersion(Number(res.systemVersion || 1));
         setSnapshots(Array.isArray(res.snapshots) ? res.snapshots : []);
@@ -218,7 +239,7 @@ export function useEnterpriseStudioStore({
         setLoading(false);
       }
     },
-    [enabled, contextSystemConfig]
+    [enabled]
   );
 
   // Initial unified load (single request replaces duplicate /system-config + /role-dashboard-layouts startup calls)
@@ -642,8 +663,9 @@ export function useEnterpriseStudioStore({
         }
 
         const headers = {};
-        if (!forceOverwrite && studioEtag) {
-          headers['If-Match'] = studioEtag;
+        const base = draftBaseRef.current;
+        if (!forceOverwrite && base.etag) {
+          headers['If-Match'] = base.etag;
         }
 
         let res = null;
@@ -655,7 +677,7 @@ export function useEnterpriseStudioStore({
               systemConfig: systemDraftRef.current,
               roleLayouts: roleLayoutsPayload,
               changeSummary: String(changeSummary || '').trim(),
-              expectedVersion: activeVersion,
+              expectedVersion: base.version || activeVersion,
               forceOverwrite
             }
           });
@@ -695,6 +717,7 @@ export function useEnterpriseStudioStore({
 
         setActiveVersion(Number(res.activeVersion || activeVersion + 1));
         setStudioEtag(res.etag || '');
+        draftBaseRef.current = { etag: res.etag || '', version: Number(res.activeVersion || activeVersion + 1) };
         setSystemVersion(Number(res.systemVersion || systemVersion));
         setSnapshots(Array.isArray(res.snapshots) ? res.snapshots : []);
         setAuditLogs(Array.isArray(res.auditLogs) ? res.auditLogs : []);
@@ -725,7 +748,6 @@ export function useEnterpriseStudioStore({
       clearAllDebounceTimers,
       getServerEntry,
       getActiveDraft,
-      studioEtag,
       activeVersion,
       systemVersion,
       selectedRoleKey,
@@ -765,6 +787,7 @@ export function useEnterpriseStudioStore({
 
         setActiveVersion(Number(res.activeVersion || activeVersion + 1));
         setStudioEtag(res.etag || '');
+        draftBaseRef.current = { etag: res.etag || '', version: Number(res.activeVersion || activeVersion + 1) };
         setSystemVersion(Number(res.systemVersion || systemVersion));
         setSnapshots(Array.isArray(res.snapshots) ? res.snapshots : []);
         setAuditLogs(Array.isArray(res.auditLogs) ? res.auditLogs : []);
@@ -824,6 +847,7 @@ export function useEnterpriseStudioStore({
 
       setActiveVersion(Number(res.activeVersion || activeVersion + 1));
       setStudioEtag(res.etag || '');
+      draftBaseRef.current = { etag: res.etag || '', version: Number(res.activeVersion || activeVersion + 1) };
       setSystemVersion(Number(res.systemVersion || systemVersion));
       setSnapshots(Array.isArray(res.snapshots) ? res.snapshots : []);
       setAuditLogs(Array.isArray(res.auditLogs) ? res.auditLogs : []);
