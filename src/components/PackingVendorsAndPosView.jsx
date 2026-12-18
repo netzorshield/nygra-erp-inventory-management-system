@@ -131,7 +131,6 @@ export const SEED_PACKING_POS = [
   }
 ];
 
-const PACKING_CATEGORIES = ['Bottles', 'Caps', 'Outer Boxes', 'Pouches & Sacks', 'Sleeves', 'Stickers'];
 
 export function PackingVendorsAndPosView({
   packingItems = [],

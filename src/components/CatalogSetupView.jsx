@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   FlaskConical,
-  Package,
   Zap,
   Save,
   ShieldCheck,

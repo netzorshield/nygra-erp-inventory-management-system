@@ -15,9 +15,6 @@ import {
   Lock,
   UserCheck,
   Package,
-  ArrowDownLeft,
-  ArrowUpRight,
-  AlertTriangle,
   X,
   Layers
 } from 'lucide-react';

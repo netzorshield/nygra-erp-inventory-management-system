@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Sparkles,
   Scale,
   Edit3,
   Plus,
@@ -16,8 +15,6 @@ import {
   Calculator,
   ArrowLeft,
   SlidersHorizontal,
-  Layers,
-  Package,
   Weight,
   ShieldCheck,
   IndianRupee,

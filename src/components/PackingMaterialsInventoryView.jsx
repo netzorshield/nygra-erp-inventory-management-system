@@ -3,45 +3,18 @@ import { staticOpening } from '../data/staticBaselineGate.js';
 import {
   Boxes,
   Search,
-  Plus,
-  Download,
-  Eye,
   X,
-  CheckCircle2,
   AlertTriangle,
   Package,
-  ArrowRight,
   ArrowUpRight,
   ArrowDownLeft,
-  ClipboardCheck,
   ClipboardList,
-  Tag,
   Scale,
-  Building2,
-  Factory,
-  FileText,
-  Layers,
-  Clock,
-  Sparkles,
-  ShieldCheck,
   Check,
-  Truck,
-  RotateCcw,
-  Sliders,
   SlidersHorizontal,
-  Lock,
-  Calculator,
-  Edit3,
   Save,
   Trash2,
-  Weight,
   Printer,
-  Copy,
-  Share2,
-  Shuffle,
-  Split,
-  Zap,
-  Flame,
   MessageCircle
 } from 'lucide-react';
 import {
@@ -53,12 +26,10 @@ import {
   ThresholdEditModal
 } from './CriticalStockControlModal.jsx';
 import {
-  PACKING_CATEGORY_SUMMARY,
   PK_DAYBOOK
 } from '../data/nygraGodownRegistersData.js';
 import {
-  PK_ITEMS_FULL,
-  UNDATED_PACKING_ROWS
+  PK_ITEMS_FULL
 } from '../data/nygraFullWorkbookData.js';
 import PhenyleStickerBatchModal from './PhenyleStickerBatchModal.jsx';
 import SmartBatchPackingWorkspace from './SmartBatchPackingWorkspace.jsx';
@@ -66,18 +37,13 @@ import PackagingJournalStudio from './PackagingJournalStudio.jsx';
 import { ExtraIssuedMaterialsSection } from './ExtraIssuedMaterialsSection.jsx';
 import { computeCanonicalInventory, buildErpSmartGraph, inferDefaultPackCost } from '../utils/erpSmartEngine.js';
 import { apiFetch } from '../utils/apiClient.js';
-import { downloadCsvChunked } from '../utils/secureExportUtils.js';
 import { NEGATIVE_STOCK_ERROR, isNegativeStockDeduction } from '../utils/stockValidation.js';
-import { canExportCsv } from '../utils/granularPermissions.js';
 import {
-  PHENYLE_BRANDS,
   PHENYLE_STICKER_VARIANTS,
   PHENYLE_COMBO_STICKERS,
-  PHENYLE_STANDARD_BATCH_PRESETS,
   getPhenyleVariantsByBrand,
   getPhenyleComboStickerByBrand,
-  findPhenyleStickerBySku,
-  isPhenyleStickerSku
+  findPhenyleStickerBySku
 } from '../data/phenyleStickerMaster.js';
 
 const fmtNum = (v, dec = 2) => {
@@ -97,9 +63,6 @@ const fmtGrams = (g) => {
   return `${n.toLocaleString('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 2 })} g`;
 };
 
-const downloadCsv = (filename, rows) => {
-  downloadCsvChunked(filename, rows);
-};
 
 // Strict Product-Line Closure Compatibility & Cap Pairing Registry (U-GODOWN-PACK)
 // Domain Rule:
@@ -1603,7 +1566,6 @@ const PACKING_PRODUCTION_LINES = [
 // Domain Policy: Bottles & Outer Boxes are NOT managed in the Packing Materials Inventory & Weight-Based BOM Dispensing Suite.
 // Only Weight-Dispensed Packaging Categories (Caps, Stickers, Sleeves, Pouches & Sacks) are included.
 const EXCLUDED_PACK_CATEGORIES = new Set(['Bottles', 'Outer Boxes']);
-const ACTIVE_PACK_CATEGORIES = ['Caps', 'Stickers', 'Sleeves', 'Pouches & Sacks'];
 
 const isBottleOrOuterBoxSku = (skuName = '', category = '') => {
   if (category && EXCLUDED_PACK_CATEGORIES.has(category)) return true;
@@ -1808,7 +1770,7 @@ export function PackingMaterialsInventoryView({
   // Register & Daybook Filters
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [brandFilter, setBrandFilter] = useState('ALL');
-  const [statusFilter, setStatusFilter] = useState('All');
+  const [, setStatusFilter] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Handle cross-module deep-link focus (e.g. from Production & Formulas or Brand & Product Master)
@@ -1872,18 +1834,17 @@ export function PackingMaterialsInventoryView({
   // =========================================================================
   // SMART "PACKING MATERIALS FOR A BATCH" ENGINE STATE
   // =========================================================================
-  const [calcBrand, setCalcBrand] = useState('ALL');
   const [selectedKitId, setSelectedKitId] = useState('BOM-PER-PHENYL-1L-COMBO');
-  const [planningInputMode, setPlanningInputMode] = useState('BULK'); // 'BULK' | 'UNITS' | 'CARTONS' | 'COMBO_SETS'
-  const [targetOutputCount, setTargetOutputCount] = useState(500); // Used when planningInputMode is 'UNITS' | 'CARTONS' | 'COMBO_SETS'
-  const [batchInputQty, setBatchInputQty] = useState(1000);
+  const [planningInputMode] = useState('BULK'); // 'BULK' | 'UNITS' | 'CARTONS' | 'COMBO_SETS'
+  const [targetOutputCount] = useState(500); // Used when planningInputMode is 'UNITS' | 'CARTONS' | 'COMBO_SETS'
+  const [batchInputQty] = useState(1000);
   const [batchInputUnit, setBatchInputUnit] = useState('KG');
   const [customDensity, setCustomDensity] = useState(1.0);
   const [overridePackSize, setOverridePackSize] = useState(1.0);
   const [overrideUnitsPerCarton, setOverrideUnitsPerCarton] = useState(12);
   const [overrideLabelRatio, setOverrideLabelRatio] = useState(1);
   const [wastageBufferPct, setWastageBufferPct] = useState(0);
-  const [applyBufferToAll, setApplyBufferToAll] = useState(false);
+  const [applyBufferToAll] = useState(false);
   // Native Phenyle Multi-Fragrance Explosion Strategy ('DRUM_200KG' | 'ASSORTED_4' | 'SINGLE' | 'CUSTOM_MIX')
   const [phenyleFragranceStrategy, setPhenyleFragranceStrategy] = useState('DRUM_200KG');
   // Standard Factory 200 KG Flavour Drums (1,000 KG = 5×200 KG → 200 Nos Sticker per Flavour + 500 Nos Combo Sticker)
@@ -1895,17 +1856,15 @@ export function PackingMaterialsInventoryView({
     LEM: 200
   });
   const [selectedPhenyleSingleSku, setSelectedPhenyleSingleSku] = useState('Sticker - Perinna Phenyle Jasmine');
-  const [customFragranceShares, setCustomFragranceShares] = useState({});
+  const [customFragranceShares] = useState({});
   // Phenyle Combo Offer Sticker (1 per 2 Bottles = 500 Nos for 1,000-Bottle Batch)
   const [includeComboSticker, setIncludeComboSticker] = useState(true);
   const [selectedComboStickerSku, setSelectedComboStickerSku] = useState('sticker -perinna phenyel combo 1Ltr');
   // Smart Capacity Analyzer & Scale Mode Toggles
-  const [showCapacityAnalyzer, setShowCapacityAnalyzer] = useState(true);
-  const [showLegacyDrumPlanner, setShowLegacyDrumPlanner] = useState(false);
-  const [scaleDisplayMode, setScaleDisplayMode] = useState('NET'); // 'NET' | 'GROSS'
+   // 'NET' | 'GROSS'
   // Smart Multi-Pack Tank Split Mode (Split 1 Bulk Tank across Standard + Combo or Multiple Pack Sizes)
-  const [isMultiPackSplit, setIsMultiPackSplit] = useState(false);
-  const [splitRuns, setSplitRuns] = useState([
+  const [isMultiPackSplit] = useState(false);
+  const [splitRuns] = useState([
     {
       id: 'SPL-1',
       kitId: 'BOM-NYG-PHENYL-1L',
@@ -1925,7 +1884,7 @@ export function PackingMaterialsInventoryView({
   ]);
   // Live Inline SKU Variant Overrides (e.g. Swap Phenyle Jasmine Sticker -> Rose / Lavender / Lemon Grass)
   const [skuOverrides, setSkuOverrides] = useState({});
-  const [editingSwapRowKey, setEditingSwapRowKey] = useState('');
+  const [, setEditingSwapRowKey] = useState('');
   const [picklistPrintModalOpen, setPicklistPrintModalOpen] = useState(false);
   // Brand-Based Single & Combo Batch Sticker Selection Modal State
   const [phenyleStickerModal, setPhenyleStickerModal] = useState({
@@ -1937,19 +1896,15 @@ export function PackingMaterialsInventoryView({
   const [isComboBatch, setIsComboBatch] = useState(true);
   const [comboBundleSize, setComboBundleSize] = useState(2);
   const [selectedComboSleeveSku, setSelectedComboSleeveSku] = useState('PVC HS FILM ROLLS 210MMX30MIC-Phenyl');
-  const [useScaleVerifiedQty, setUseScaleVerifiedQty] = useState(true);
-  const [batchRefId, setBatchRefId] = useState(`BWO-2026-${Math.floor(1140 + Math.random() * 850)}`);
+  const [useScaleVerifiedQty] = useState(true);
+  const [batchRefId] = useState(`BWO-2026-${Math.floor(1140 + Math.random() * 850)}`);
   const [selectedLine, setSelectedLine] = useState(PACKING_PRODUCTION_LINES[2]);
   const [actualScaleReadings, setActualScaleReadings] = useState({});
-  const [adminOverrideAuthorized, setAdminOverrideAuthorized] = useState(false);
-  const [adminOverrideReason, setAdminOverrideReason] = useState('');
-  const [isIssuingBatch, setIsIssuingBatch] = useState(false);
-  const [lastIssuedPicklist, setLastIssuedPicklist] = useState(null);
+  const [, setAdminOverrideAuthorized] = useState(false);
+  const [, setAdminOverrideReason] = useState('');
 
   // BOM Kit Definitions Filter & Editor Modal
-  const [kitBrandFilter, setKitBrandFilter] = useState('ALL');
-  const [kitTypeFilter, setKitTypeFilter] = useState('ALL'); // 'ALL' | 'STANDARD' | 'COMBO'
-  const [kitSearchQuery, setKitSearchQuery] = useState('');
+   // 'ALL' | 'STANDARD' | 'COMBO'
   const [kitEditorModal, setKitEditorModal] = useState({
     open: false,
     isEdit: false,
@@ -2662,25 +2617,6 @@ export function PackingMaterialsInventoryView({
   };
 
   // Helper: Synchronize Phenyle 200 KG Flavour Drums when Total Batch KG/L changes
-  const syncFlavourDrumsToTotalBatch = (targetKg) => {
-    const qty = Math.max(0, Math.round(Number(targetKg || 0)));
-    if (qty === 1000) {
-      setPhenyleFlavourDrums({ JAS: 200, ROS: 200, LMG: 200, LAV: 200, LEM: 200 });
-    } else if (qty === 800) {
-      setPhenyleFlavourDrums({ JAS: 200, ROS: 200, LMG: 200, LAV: 200, LEM: 0 });
-    } else if (qty === 1200) {
-      setPhenyleFlavourDrums({ JAS: 200, ROS: 200, LMG: 200, LAV: 400, LEM: 200 });
-    } else if (qty > 0) {
-      const codes = ['JAS', 'ROS', 'LMG', 'LAV', 'LEM'];
-      const base = Math.floor(qty / codes.length);
-      const rem = qty - base * codes.length;
-      const next = {};
-      codes.forEach((c, i) => {
-        next[c] = base + (i < rem ? 1 : 0);
-      });
-      setPhenyleFlavourDrums(next);
-    }
-  };
 
   // Synchronize parameters when user selects a different BOM Kit
   const handleSelectCalculatorKit = (kitId) => {
@@ -2729,30 +2665,6 @@ export function PackingMaterialsInventoryView({
   };
 
   // Smart Auto-Import from Live Factory Production Batch Work Order
-  const handleImportFactoryBatch = (batch) => {
-    if (!batch) return;
-    const pName = String(batch.product_name || '').toLowerCase();
-    let matchedKitId = 'BOM-PER-PHENYL-1L-COMBO';
-    if (pName.includes('dish')) matchedKitId = 'BOM-NYG-DISH-500ML';
-    else if (pName.includes('phenyl') || pName.includes('pine') || pName.includes('disinfect')) matchedKitId = 'BOM-PER-PHENYL-1L-COMBO';
-    else if (pName.includes('5l') || pName.includes('5 l') || pName.includes('ultrawash') || pName.includes('5kg')) matchedKitId = 'BOM-NYG-MATIC-5L';
-    else if (pName.includes('toilet')) matchedKitId = 'BOM-NYG-TOIL-500ML';
-    else if (pName.includes('glass') || pName.includes('surface') || pName.includes('floor') || pName.includes('500ml')) matchedKitId = 'BOM-OMO-FLOOR-500ML';
-    else if (pName.includes('1l') || pName.includes('1 l') || pName.includes('oxy') || pName.includes('matic')) matchedKitId = 'BOM-NYG-MATIC-1L';
-    else if (pName.includes('powder')) matchedKitId = 'BOM-NYG-POW-5KG';
-
-    setIsMultiPackSplit(false);
-    setPlanningInputMode('BULK');
-    setCalcBrand('ALL');
-    handleSelectCalculatorKit(matchedKitId);
-    const qtyVal = Math.max(10, Number(batch.actual_yield > 0 ? batch.actual_yield : batch.planned_qty || 1000));
-    setBatchInputQty(qtyVal);
-    syncFlavourDrumsToTotalBatch(qtyVal);
-    setBatchRefId(batch.batch_no || `BWO-2026-${Math.floor(1140 + Math.random() * 850)}`);
-    notify(
-      `⚡ Smart-Linked Factory Batch ${batch.batch_no} ("${batch.product_name}" • ${qtyVal.toLocaleString('en-IN')} KG) → Auto-configured BOM Kit & Closure Rules.`
-    );
-  };
 
   // =========================================================================
   // SMART ENGINE: PACKING MATERIALS FOR A BATCH
@@ -3736,18 +3648,6 @@ export function PackingMaterialsInventoryView({
   ]);
 
   // Smart Helper: Fill All Scale-Dispensed Rows with Exact Target Weight (kg)
-  const handleFillAllScaleTargets = () => {
-    const next = {};
-    batchBomCalculation.weightDispensedRows.forEach((r) => {
-      if (r.targetNetWeightKg > 0) {
-        next[r.materialSku] = r.targetNetWeightKg.toFixed(3);
-      }
-    });
-    setActualScaleReadings(next);
-    notify(
-      `⚖️ Auto-filled Exact Target Weights (kg) for ${Object.keys(next).length} scale-dispensed SKU(s). Adjust any actual digital scale variance before issuing.`
-    );
-  };
 
   // Smart Helper: Build Structured Floor Picklist Summary for WhatsApp / Clipboard Dispatch
   const buildSmartPicklistText = () => {
@@ -3783,14 +3683,6 @@ export function PackingMaterialsInventoryView({
     return headerLines.join('\n');
   };
 
-  const handleCopyPicklistText = async () => {
-    try {
-      await navigator.clipboard.writeText(buildSmartPicklistText());
-      notify(`📋 Copied Floor Picklist Summary for Batch ${batchRefId} to clipboard.`);
-    } catch {
-      notify('⚠️ Clipboard blocked — use Print Picklist Slip or WhatsApp Dispatch.');
-    }
-  };
 
   const handleShareWhatsAppPicklist = () => {
     const url = `https://wa.me/?text=${encodeURIComponent(buildSmartPicklistText())}`;
@@ -3798,179 +3690,8 @@ export function PackingMaterialsInventoryView({
   };
 
   // Execute Atomic One-Click Scale-Verified Batch Picklist & Line Issuance (-Out)
-  const handleExecuteBatchIssuance = async () => {
-    if (batchBomCalculation.hasShortfall) {
-      notify(`❌ ${NEGATIVE_STOCK_ERROR}`);
-      return;
-    }
-
-    setIsIssuingBatch(true);
-    try {
-      const today = new Date().toISOString().slice(0, 10);
-      const payload = {
-        batchRef: batchRefId,
-        date: today,
-        kitId: batchBomCalculation.kit.id,
-        brand: batchBomCalculation.kit.brand,
-        productName: batchBomCalculation.kit.product,
-        productionLine: selectedLine,
-        batchQty: batchBomCalculation.rawBatchQty,
-        batchUnit: batchInputUnit,
-        packSize: batchBomCalculation.packSize,
-        packUnit: batchBomCalculation.kit.packUnit,
-        wastageBufferPct: batchBomCalculation.bufferPct,
-        totalPrimaryUnits: batchBomCalculation.totalPrimaryUnits,
-        totalMasterCartons: batchBomCalculation.totalMasterCartons,
-        closureSystem: batchBomCalculation.closureSystem,
-        isComboBatch: batchBomCalculation.isComboBatch,
-        comboBundleSize: batchBomCalculation.comboBundleSize,
-        comboSetsCount: batchBomCalculation.totalComboSets,
-        adminOverride: batchBomCalculation.hasShortfall && adminOverrideAuthorized,
-        adminOverrideReason: adminOverrideReason.trim(),
-        user_id: currentUser?.id || 'USR-16',
-        by_user: currentUser?.full_name || 'Suresh Babu',
-        by_role: currentUser?.role_title || 'Packing Materials Manager',
-        items: batchBomCalculation.componentRows.map((r) => ({
-          type: r.type,
-          category: r.category,
-          materialSku: r.materialSku,
-          role: r.role,
-          issueQty: r.effectiveDeductQty,
-          uom: r.uom,
-          requiredSheets: r.requiredSheets || 0,
-          stickersPerSheet: r.stickersPerSheet || null,
-          sheetWeightGrams: r.sheetWeightGrams || null,
-          targetWeightGrams: r.targetNetWeightGrams || 0,
-          targetWeightKg: r.targetNetWeightKg || 0,
-          actualWeighedKg: r.actualWeighedKg || 0,
-          actualScaleWeightGrams: r.actualEnteredGrams || 0,
-          verifiedIssuedPieces: r.verifiedIssuedPieces || 0,
-          verifiedIssuedSheets: r.verifiedIssuedSheets || 0
-        }))
-      };
-
-      let issuedOk = false;
-      if (onBatchIssuePacking) {
-        const res = await onBatchIssuePacking(payload);
-        if (res && res.success) {
-          issuedOk = true;
-        } else if (res && res.error) {
-          notify(`❌ ${res.error}`);
-          return;
-        }
-      }
-
-      if (!issuedOk && onAddGodownOp) {
-        for (const comp of payload.items) {
-          await onAddGodownOp({
-            k: 'tx',
-            m: 'pk',
-            d: today,
-            i: comp.materialSku,
-            o: comp.issueQty,
-            n: 0,
-            p: `${selectedLine} • [${batchBomCalculation.kit.product}${batchBomCalculation.isComboBatch ? ` • COMBO ${batchBomCalculation.comboBundleSize}×` : ''}] (${comp.role}${
-              comp.actualWeighedKg
-                ? ` | Scale Weighed: ${comp.actualWeighedKg.toFixed(3)} kg${comp.verifiedIssuedPieces ? ` → ${comp.verifiedIssuedPieces} pcs verified` : ''}`
-                : comp.targetWeightKg
-                ? ` | Target Wt: ${comp.targetWeightKg.toFixed(3)} kg`
-                : ''
-            }${comp.requiredSheets ? ` • ${comp.requiredSheets} Sheets` : ''})`,
-            r: batchRefId,
-            by_role: payload.by_role,
-            by_user: payload.by_user
-          });
-        }
-        issuedOk = true;
-      }
-
-      if (issuedOk) {
-        setLastIssuedPicklist({
-          ...payload,
-          timestamp: new Date().toLocaleTimeString('en-IN'),
-          rows: batchBomCalculation.componentRows
-        });
-        setBatchRefId(`BWO-2026-${Math.floor(1140 + Math.random() * 850)}`);
-        setActualScaleReadings({});
-        setAdminOverrideAuthorized(false);
-        setAdminOverrideReason('');
-        notify(
-          `✅ Atomic Scale-Verified Picklist Issued (${payload.batchRef}): Deducted ${payload.items.length} BOM SKUs (${
-            batchBomCalculation.isComboBatch
-              ? `COMBO ${batchBomCalculation.comboBundleSize}× w/ Shrink Sleeve`
-              : 'Standard Single-Unit — 0 Sleeves'
-          }) to ${selectedLine}`
-        );
-      }
-    } catch (err) {
-      notify(`❌ Error issuing batch packaging picklist: ${err.message}`);
-    } finally {
-      setIsIssuingBatch(false);
-    }
-  };
 
   // Export Scale-Verified Picklist CSV
-  const handleExportPicklistCsv = () => {
-    if (!canExportCsv(currentUser)) return;
-    const rows = [
-      ['NYGRA ERP — SCALE-VERIFIED BATCH PACKAGING BOM PICKLIST'],
-      ['Batch Reference ID', batchRefId, 'Date', new Date().toISOString().slice(0, 10)],
-      ['Product Kit', batchBomCalculation.kit.product, 'Brand', batchBomCalculation.kit.brand],
-      ['Closure System', batchBomCalculation.closureMeta.label, 'Combo Mode', batchBomCalculation.isComboBatch ? `COMBO PACK (${batchBomCalculation.comboBundleSize} Units/Sleeve)` : 'STANDARD SINGLE-UNIT (0 Sleeves)'],
-      ['Batch Volume (L)', batchBomCalculation.effectiveVolumeL, 'Batch Weight (KG)', batchBomCalculation.effectiveWeightKg],
-      ['Target Pack Size', `${batchBomCalculation.packSize} ${batchBomCalculation.kit.packUnit}`, 'Primary Containers', batchBomCalculation.totalPrimaryUnits],
-      ['Units / Master Carton', batchBomCalculation.unitsPerCarton, 'Outer Master Cartons', batchBomCalculation.totalMasterCartons],
-      ['Wastage Buffer %', `${batchBomCalculation.bufferPct}%`, 'Production Line', selectedLine],
-      [],
-      [
-        'Dispensing Mode',
-        'Component Role',
-        'Packing Material SKU',
-        'Category',
-        'Sheet Weight (g)',
-        'Stickers / Sheet',
-        'Unit Weight (g/pc)',
-        'Planned Issue Qty',
-        'Deducted Qty (-Out)',
-        'UOM',
-        'Equivalent Sheets / Sleeves',
-        'Target Dispensing Weight (kg)',
-        'Target Dispensing Weight (g)',
-        'Actual Weighed (kg)',
-        'Scale-Derived Verified Pieces',
-        'Available in Godown',
-        'Projected Remaining',
-        'Status'
-      ]
-    ];
-    batchBomCalculation.componentRows.forEach((r) => {
-      rows.push([
-        r.dispensingMode === 'COUNT_BASED' ? 'Count-Based' : 'Weight-Dispensed',
-        r.role,
-        r.materialSku,
-        r.category,
-        r.sheetWeightGrams || '',
-        r.stickersPerSheet || '',
-        r.unitWeightGrams ? r.unitWeightGrams.toFixed(4) : 'Unset',
-        r.finalRequiredQty,
-        r.effectiveDeductQty,
-        r.uom,
-        r.requiredSheets
-          ? `${r.requiredSheets} Sheets`
-          : r.comboSetsRequired
-          ? `${r.comboSetsRequired} Combo Sleeves`
-          : '',
-        r.targetNetWeightKg ? r.targetNetWeightKg.toFixed(3) : 'N/A',
-        r.targetNetWeightGrams || 'N/A',
-        r.actualWeighedKg ? r.actualWeighedKg.toFixed(3) : '',
-        r.verifiedIssuedPieces || '',
-        r.availableStock,
-        r.projectedRemainingStock,
-        r.isShortfall ? 'CRITICAL SHORTFALL' : 'READY'
-      ]);
-    });
-    downloadCsv(`NYGRA_Scale_Picklist_${batchRefId}.csv`, rows);
-  };
 
   // Open "Edit Packaging BOM Kit Ratios" Modal hydrated with Multi-Stickers, Dual Closure (Outer Cap + Inner Plug), Multi-Boxes & Multi-Sleeves
   const openKitEditorForKit = (kit) => {
@@ -4622,60 +4343,8 @@ export function PackingMaterialsInventoryView({
     notify(`✅ Posted Packing Material ${entryModal.tp === 'in' ? 'Supplier Receipt (+In)' : 'Line Issue (−Out)'} for ${entryModal.i} (${qty} ${curItem?.u || 'NOS'})`);
   };
 
-  const handleExportCsv = () => {
-    if (!canExportCsv(currentUser)) return;
-    const rows = [
-      [
-        'Packing Material SKU',
-        'Category',
-        'Brand Line',
-        'UOM',
-        'Unit Weight (g/pc)',
-        'Opening',
-        'Received (+In)',
-        'Issued (−Out)',
-        'Closing Stock',
-        'Reorder Level',
-        'Status'
-      ]
-    ];
-    filteredItems.forEach((it) => {
-      rows.push([
-        it.n,
-        it.c,
-        it.brandTag,
-        it.u,
-        it.unitWeightGrams > 0 ? it.unitWeightGrams : '',
-        it.o || 0,
-        it.in,
-        it.out,
-        it.stock,
-        it.reorderLvl,
-        it.status
-      ]);
-    });
-    downloadCsv('NYGRA_Packing_Materials_Inventory_174_SKUs.csv', rows);
-  };
 
-  const calculatorFilteredKits = useMemo(() => {
-    if (calcBrand === 'ALL') return bomKits;
-    return bomKits.filter((k) => k.brand === calcBrand);
-  }, [bomKits, calcBrand]);
 
-  const kitsTableFiltered = useMemo(() => {
-    return bomKits.filter((k) => {
-      if (kitBrandFilter !== 'ALL' && k.brand !== kitBrandFilter) return false;
-      if (kitTypeFilter === 'STANDARD' && k.isComboSKU) return false;
-      if (kitTypeFilter === 'COMBO' && !k.isComboSKU) return false;
-      if (kitSearchQuery.trim()) {
-        const q = kitSearchQuery.toLowerCase();
-        const inProd = k.product.toLowerCase().includes(q) || k.productFamily.toLowerCase().includes(q);
-        const inComp = k.components.some((c) => c.material.toLowerCase().includes(q));
-        if (!inProd && !inComp) return false;
-      }
-      return true;
-    });
-  }, [bomKits, kitBrandFilter, kitTypeFilter, kitSearchQuery]);
 
   const formatPackCategoryLabel = (cat) => {
     if (cat === 'Sleeves') return 'Combos (Sleeves)';

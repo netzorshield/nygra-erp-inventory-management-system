@@ -1,7 +1,16 @@
 import React from 'react';
 import {
-  X, User, Building2, FileText, Megaphone, Plus, ShieldCheck,
-  CheckCircle2, AlertTriangle, Beaker, Package, Truck, Upload, Trash2, CreditCard
+  X,
+  User,
+  Building2,
+  FileText,
+  Megaphone,
+  Plus,
+  CheckCircle2,
+  AlertTriangle,
+  Upload,
+  Trash2,
+  CreditCard
 } from 'lucide-react';
 import { readProfileImageFile } from './UserAvatar.jsx';
 import {

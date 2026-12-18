@@ -4,8 +4,7 @@ import {
 import {
   FG_MASTER_ITEMS,
   FG_DAYBOOK,
-  FG_DAMAGES,
-  FG_BRAND_SUMMARY
+  FG_DAMAGES
 } from './nygraGodownRegistersData.js';
 import {
   buildThresholdMap,

@@ -10,7 +10,6 @@ import {
   PieChart,
   Flame,
   Building2,
-  CheckCircle2,
   Layers,
   ClipboardList
 } from 'lucide-react';

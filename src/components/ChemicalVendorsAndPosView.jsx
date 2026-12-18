@@ -1,6 +1,5 @@
 import React, { useState, useMemo } from 'react';
 import {
-  ShoppingCart,
   Search,
   Plus,
   Download,

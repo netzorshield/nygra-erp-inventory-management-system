@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { FG_MASTER_ITEMS, FG_BRAND_SUMMARY, FG_CHANNEL_DISTRIBUTION } from '../data/nygraGodownRegistersData';
+import { FG_MASTER_ITEMS } from '../data/nygraGodownRegistersData';
 import { FG_ITEMS_FULL } from '../data/nygraFullWorkbookData';
 import { NEGATIVE_STOCK_ERROR, isNegativeStockDeduction, validateAggregateDeductions } from '../utils/stockValidation.js';
 import { apiUrl } from '../utils/apiClient.js';
@@ -157,7 +157,6 @@ export function VanSalesSystemView(props) {
   const vanTx = props.vanTx || data?.vanTx || [];
   const vanPriceLists = props.vanPriceLists || data?.vanPriceLists || [];
   const vanCustomers = props.vanCustomers || data?.vanCustomers || [];
-  const vanRoutes = props.vanRoutes || data?.vanRoutes || [];
   const vanStockTransfers = props.vanStockTransfers || data?.vanStockTransfers || [];
   const vanOrders = props.vanOrders || data?.vanOrders || [];
   const vanInvoices = props.vanInvoices || data?.vanInvoices || [];
@@ -478,18 +477,6 @@ export function VanSalesSystemView(props) {
     ]
   });
 
-  const [newCustomerForm, setNewCustomerForm] = useState({
-    name: '',
-    phone: '',
-    city: 'Calicut',
-    address: '',
-    pincode: '673001',
-    gstin: '',
-    hub_name: 'Calicut',
-    route_id: 'VRT-02',
-    price_list_id: 'PL-01',
-    credit_limit: 150000
-  });
 
   const [newVanForm, setNewVanForm] = useState({
     van_name: '',
@@ -510,7 +497,7 @@ export function VanSalesSystemView(props) {
     notes: 'Collected by Van Sales Executive'
   });
 
-  const [eodNotes, setEodNotes] = useState('');
+  const [eodNotes] = useState('');
 
   const notify = (msg) => {
     setBannerMsg(msg);
@@ -811,7 +798,6 @@ export function VanSalesSystemView(props) {
       ? HUB_CONFIG[activeVan.parent_godown]
       : HUB_CONFIG['Main FG Godown'];
 
-  const activeVanMetrics = activeVan ? vanMetricsMap[activeVan.id] || {} : {};
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18, paddingBottom: 40 }}>

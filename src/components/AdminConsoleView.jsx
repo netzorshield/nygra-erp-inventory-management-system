@@ -1,9 +1,32 @@
 import React from 'react';
 import {
-  Users, MapPin, Building2, Shield, Crown,
-  Megaphone, Plus, UserCheck, ChevronLeft, Search, Download, X,
-  Trash2, Upload, Camera, Power, Lock, Eye, EyeOff, KeyRound, CheckCircle2,
-  Sliders, ShieldCheck, History, ArrowRight, AlertTriangle, Package, Droplets, Boxes, ShoppingCart, Warehouse
+  Users,
+  Building2,
+  Shield,
+  Crown,
+  Megaphone,
+  Plus,
+  UserCheck,
+  ChevronLeft,
+  Search,
+  Download,
+  X,
+  Trash2,
+  Upload,
+  Camera,
+  Power,
+  Lock,
+  Eye,
+  EyeOff,
+  KeyRound,
+  CheckCircle2,
+  Sliders,
+  ShieldCheck,
+  History,
+  AlertTriangle,
+  Package,
+  ShoppingCart,
+  Warehouse
 } from 'lucide-react';
 import { isSuperAdminUser } from './SystemLogsView.jsx';
 import { apiUrl } from '../utils/apiClient.js';
@@ -106,10 +129,15 @@ export function AdminConsoleView({
   });
   const [newPasswordDraft, setNewPasswordDraft] = React.useState('');
   const [showPasswordDraft, setShowPasswordDraft] = React.useState(false);
+  // Changing YOUR OWN password: the server requires the current one (it rejects the change
+  // otherwise), so the panel must ask for it when the selected member is the signed-in user.
+  const [currentPasswordDraft, setCurrentPasswordDraft] = React.useState('');
+  const isOwnAccountSelected = Boolean(selectedMemberDetail?.id && selectedMemberDetail.id === currentUser?.id);
 
   const resetCredentialPanel = React.useCallback(() => {
     setCredentialState({ password: '', storedAt: '', visible: false, loading: false, error: '', notice: '' });
     setNewPasswordDraft('');
+    setCurrentPasswordDraft('');
     setShowPasswordDraft(false);
   }, []);
 
@@ -148,12 +176,18 @@ export function AdminConsoleView({
       setCredentialState((p) => ({ ...p, error: 'A password must be at least 6 characters long.', notice: '' }));
       return;
     }
+    if (isOwnAccountSelected && !currentPasswordDraft) {
+      setCredentialState((p) => ({ ...p, error: 'Enter your current password to change your own password.', notice: '' }));
+      return;
+    }
     setCredentialState((p) => ({ ...p, loading: true, error: '', notice: '' }));
     try {
       const res = await fetch(apiUrl(`/api/users/${selectedMemberDetail.id}/password`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ new_password: next })
+        body: JSON.stringify(
+          isOwnAccountSelected ? { current_password: currentPasswordDraft, new_password: next } : { new_password: next }
+        )
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -161,6 +195,7 @@ export function AdminConsoleView({
         return;
       }
       setNewPasswordDraft('');
+      setCurrentPasswordDraft('');
       setShowPasswordDraft(false);
       setCredentialState({
         password: next,
@@ -173,7 +208,7 @@ export function AdminConsoleView({
     } catch (err) {
       setCredentialState((p) => ({ ...p, loading: false, error: err?.message || 'Could not set the password.' }));
     }
-  }, [selectedMemberDetail?.id, newPasswordDraft]);
+  }, [selectedMemberDetail?.id, newPasswordDraft, isOwnAccountSelected, currentPasswordDraft]);
 
   const viewerIsSuperAdmin = isSuperAdminUser(currentUser);
   const viewerPerms = React.useMemo(() => getUserThresholdPermissions(currentUser), [currentUser]);
@@ -534,12 +569,6 @@ export function AdminConsoleView({
     );
   };
 
-  const getInitials = (name) => {
-    if (!name) return 'U';
-    const parts = name.replace(/^Dr\.\s+|^CA\s+/i, '').trim().split(/\s+/);
-    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-    return (parts[0][0] + parts[1][0]).toUpperCase();
-  };
 
   // Determine which users are shown as "Invited"
   const isInvitedMember = (u, idx) => {
@@ -1618,6 +1647,17 @@ export function AdminConsoleView({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
+                        {isOwnAccountSelected && (
+                          <input
+                            type="password"
+                            value={currentPasswordDraft}
+                            onChange={(e) => setCurrentPasswordDraft(e.target.value)}
+                            placeholder="Your current password"
+                            autoComplete="current-password"
+                            aria-label="Your current password"
+                            className="py-2 px-3 rounded-xl border border-slate-300 bg-white text-[12px] font-medium text-slate-900 w-56 focus:outline-none focus:ring-2 focus:ring-[#0F3460]/30"
+                          />
+                        )}
                         <div className="relative">
                           <input
                             type={showPasswordDraft ? 'text' : 'password'}
@@ -1639,7 +1679,9 @@ export function AdminConsoleView({
                         <button
                           type="button"
                           onClick={handleSetPassword}
-                          disabled={credentialState.loading || newPasswordDraft.length < 6}
+                          disabled={
+                            credentialState.loading || newPasswordDraft.length < 6 || (isOwnAccountSelected && !currentPasswordDraft)
+                          }
                           className="py-2 px-3 rounded-xl bg-[#0F3460] hover:bg-[#143d73] disabled:opacity-40 text-[11px] font-bold text-white transition-colors cursor-pointer"
                         >
                           Set password

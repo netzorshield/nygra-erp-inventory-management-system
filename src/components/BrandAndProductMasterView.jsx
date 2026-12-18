@@ -18,10 +18,8 @@ import {
   ArrowRight,
   Play,
   Building2,
-  Tag,
   Calculator,
   TrendingUp,
-  Check,
   RefreshCw,
   ShieldCheck,
   Sliders,
@@ -40,7 +38,7 @@ import {
 } from '../utils/erpSmartEngine.js';
 import { apiFetch, apiUrl } from '../utils/apiClient.js';
 import { NEGATIVE_STOCK_ERROR } from '../utils/stockValidation.js';
-import { useSystemConfig, DynamicCustomFields } from '../context/SystemConfigContext.jsx';
+import { DynamicCustomFields } from '../context/SystemConfigContext.jsx';
 
 const PRODUCT_FAMILIES = [
   'Disinfectant Phenyle',
@@ -351,34 +349,6 @@ export default function BrandAndProductMasterView({
   // =========================================================================
   // EDITOR MODAL HANDLERS
   // =========================================================================
-  const openCreateProfileModal = () => {
-    setEditorModal({
-      open: true,
-      isEdit: false,
-      id: null,
-      sku_code: '',
-      product_name: '',
-      brand_code: fgBrands[0]?.code || 'NYGRA',
-      product_family: 'Disinfectant Phenyle',
-      pack_size: 1,
-      pack_unit: 'L',
-      density: 1.02,
-      standard_batch_size: 1000,
-      min_batch_size: 500,
-      max_batch_size: 5000,
-      units_per_carton: 12,
-      damage_buffer_pct: 2,
-      sample_buffer_pct: 1,
-      linked_formula_id: '',
-      chemical_bom: [],
-      packing_bom: [],
-      unit_mrp: 185,
-      status: 'Active',
-      notes: '',
-      custom_fields: {},
-      simBatchVol: 1000
-    });
-  };
 
   const openEditProfileModal = (profile, cloneMode = false) => {
     setEditorModal({

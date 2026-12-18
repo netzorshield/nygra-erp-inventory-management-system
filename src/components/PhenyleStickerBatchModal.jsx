@@ -5,16 +5,11 @@ import {
   X,
   Tag,
   Layers,
-  Scale,
   CheckCircle2,
   AlertTriangle,
-  ArrowRight,
-  Printer,
   Copy,
   Share2,
   RefreshCw,
-  Sliders,
-  ShieldAlert,
   Boxes,
   Sparkles,
   Check,
@@ -23,8 +18,6 @@ import {
 } from 'lucide-react';
 import {
   PHENYLE_BRANDS,
-  PHENYLE_STICKER_VARIANTS,
-  PHENYLE_COMBO_STICKERS,
   PHENYLE_STANDARD_BATCH_PRESETS,
   getPhenyleVariantsByBrand,
   getPhenyleComboStickerByBrand,
@@ -65,7 +58,7 @@ export default function PhenyleStickerBatchModal({
   const [singleQuantity, setSingleQuantity] = useState(500);
 
   // Combo mode batch quantity (Total KG / Liters -> Bottles, e.g. 1000 KG = 1000 Bottles = 500 Combos)
-  const [comboBatchKg, setComboBatchKg] = useState(1000);
+  const [, setComboBatchKg] = useState(1000);
   const [flavourDrumsKg, setFlavourDrumsKg] = useState({
     JAS: 200,
     ROS: 200,
@@ -75,7 +68,7 @@ export default function PhenyleStickerBatchModal({
   });
   const [includeComboOfferSticker, setIncludeComboOfferSticker] = useState(true);
   const [comboBatchCount, setComboBatchCount] = useState(500);
-  const [comboRatioPerVariant, setComboRatioPerVariant] = useState(1); // 1 sticker of each fragrance per combo unit
+   // 1 sticker of each fragrance per combo unit
 
   // Dispatch details
   const [batchRef, setBatchRef] = useState(() => `BWO-2026-STK-${Math.floor(1100 + Math.random() * 8900)}`);
@@ -83,7 +76,7 @@ export default function PhenyleStickerBatchModal({
   const [strictStockEnforced, setStrictStockEnforced] = useState(true);
   const [adminOverride, setAdminOverride] = useState(false);
   const [adminOverrideReason, setAdminOverrideReason] = useState('');
-  const [notes, setNotes] = useState('');
+  const [notes] = useState('');
 
   // Status & UI State
   const [isSubmitting, setIsSubmitting] = useState(false);

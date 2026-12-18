@@ -5,7 +5,6 @@ import {
   Flame,
   Search,
   CheckCircle2,
-  X,
   Gauge,
   PieChart,
   MapPin,

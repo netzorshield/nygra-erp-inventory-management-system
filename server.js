@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FG_ITEMS_FULL, CH_ITEMS_FULL, PK_ITEMS_FULL } from './src/data/nygraFullWorkbookData.js';
-import { CHEMICAL_MASTER_ITEMS, CHEMICAL_VENDORS, FG_DAMAGES } from './src/data/nygraGodownRegistersData.js';
+import { CHEMICAL_MASTER_ITEMS, CHEMICAL_VENDORS } from './src/data/nygraGodownRegistersData.js';
 import { computeCanonicalInventory, normKey, lowerKey } from './src/utils/erpSmartEngine.js';
 import { NEGATIVE_STOCK_ERROR, INVALID_QUANTITY_ERROR, parseStockQuantity, validateAggregateDeductions } from './src/utils/stockValidation.js';
 import { canExportCsv } from './src/utils/granularPermissions.js';
@@ -47,7 +47,6 @@ import {
   getProductionPlannerAccess,
   isProductionTeamUser,
   isProductionPlannerUser,
-  isPackingTeamUser,
   canEditPackingJournalActor,
   canAccessReadOnlyIssuedVouchers,
   canManageExtraMaterialIssue
@@ -2290,7 +2289,6 @@ for (const acc of enterpriseAccounts) {
     const role = String(r.role_title || '').toLowerCase();
     const cat = String(r.role_category || '').toLowerCase();
     const unit = String(r.unit_name || '').toLowerCase();
-    const name = String(r.full_name || '').toLowerCase();
     const isSA =
       String(r.id || '').trim().toUpperCase() === 'USR-01' ||
       role.includes('super admin') ||
@@ -4439,7 +4437,6 @@ if (db.prepare('SELECT COUNT(*) as c FROM chemical_catalog').get().c === 0) {
     const minBuffer = Number(it.m || 25);
     const reorderLvl = minBuffer > 0 ? minBuffer : 25;
 
-    const meta = masterMetaMap.get((name || '').toLowerCase());
     const vendorMatch = (CHEMICAL_VENDORS || []).find((v) => (v.material || '').toLowerCase() === (name || '').toLowerCase());
 
     const unitPrice = Number(vendorMatch?.unitPrice || (cat === 'Perfumes' ? 1200 : cat === 'Colours' ? 650 : 95));
@@ -9482,7 +9479,6 @@ function isRestrictedStoreCustodianActor(req) {
   const b = req.body || {};
   const actorId = String(req.headers['x-actor-user-id'] || b.actor_id || b.user_id || '').trim();
   const actorRoleHdr = String(req.headers['x-actor-role'] || b.actor_role || b.by_role || '').trim();
-  const actorNameHdr = String(req.headers['x-actor-name'] || b.actor_name || b.by_user || '').trim();
 
   let userRow = null;
   if (actorId) {
@@ -9491,7 +9487,6 @@ function isRestrictedStoreCustodianActor(req) {
   const role = String(userRow?.role_title || actorRoleHdr || '').toLowerCase();
   const cat = String(userRow?.role_category || '').toLowerCase();
   const unitId = String(userRow?.unit_id || '').toUpperCase();
-  const fullName = String(userRow?.full_name || actorNameHdr || '').toLowerCase();
   const resolvedId = userRow?.id || actorId;
 
   const isSuperOrAdmin =
@@ -9574,11 +9569,6 @@ function isStoreInChargeNoVendorAccess(req) {
   );
 }
 
-const RESTRICTED_VENDOR_EDIT_FIELDS = [
-  'contact', 'phone', 'email', 'gstin', 'city', 'material', 'category', 'uom',
-  'leadTime', 'lead_time', 'unitPrice', 'unit_price', 'paymentTerms', 'payment_terms',
-  'status', 'rating', 'notes'
-];
 
 // Create Godown Operation (Daybook Entry, New PO, PO Status Advance + Auto-Receive, or Damage Log)
 app.post('/api/godown-ops', (req, res) => {

@@ -2,23 +2,13 @@ import React, { useState, useMemo } from 'react';
 import {
   ShieldAlert,
   AlertTriangle,
-  AlertOctagon,
   Search,
   Plus,
   Download,
   Box,
-  Truck,
-  RotateCcw,
   CheckCircle2,
-  FileText,
   X,
-  Check,
-  Calculator,
-  ClipboardList,
-  Scale,
-  Package,
-  Layers,
-  ArrowDownLeft
+  Package
 } from 'lucide-react';
 import {
   computeFgGodownData,
@@ -854,8 +844,6 @@ export default function LogFgDamageView({
         const packSz = Number(selectedItemObj?.packSize || 12);
         const unitRate = Number(selectedItemObj?.unitPrice || 165);
         const curStock = Number(selectedItemObj?.stock || 0);
-        const curBoxes = packSz > 0 ? +(curStock / packSz).toFixed(1) : 0;
-        const reorderLvl = Number(selectedItemObj?.lvl || 30);
 
         const enteredUnits = parseFloat(dmgModal.q || 0) || 0;
         const enteredBoxes = packSz > 0 ? +(enteredUnits / packSz).toFixed(2) : 0;
@@ -864,7 +852,6 @@ export default function LogFgDamageView({
 
         const projectedStock = +(curStock - enteredUnits).toFixed(2);
         const projectedBoxes = packSz > 0 ? +(Math.max(0, projectedStock) / packSz).toFixed(1) : 0;
-        const projectedStatus = projectedStock <= 0 ? 'Critical' : projectedStock <= reorderLvl ? 'Low Stock' : 'Healthy';
 
         const canSubmit = Boolean(dmgModal.i && enteredUnits > 0 && !isSingleOverdrawn && dmgModal.inspectionConfirmed);
 

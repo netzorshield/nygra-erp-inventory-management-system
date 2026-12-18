@@ -41,7 +41,6 @@ console.log('signed in as Super Admin\n');
 // This suite used to rely on the scratch database already holding 24 ledger rows dated before the
 // cutoff. That made it non-idempotent (the first run archived them, so later runs found none) and
 // dependent on live data, so clearing the ledger broke it outright. It now seeds its own rows.
-const SEED_CUTOFF = '2026-12-05';
 const SEEDED_PRE = 24;
 if (DB) {
   const { registerAuditFunctions } = await import('../../server/auditTrail.js');

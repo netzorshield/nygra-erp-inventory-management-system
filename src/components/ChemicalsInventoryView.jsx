@@ -13,8 +13,6 @@ import {
   FileText,
   Sparkles,
   X,
-  LayoutGrid,
-  TrendingUp,
   Droplets,
   Flame,
   Shield,
@@ -23,29 +21,21 @@ import {
   ArrowUpRight,
   ArrowDownLeft,
   Package,
-  Layers,
   Edit2,
-  Pencil,
   Sliders,
   Check,
-  RotateCcw,
   Tag,
   Info,
   Scale,
   Workflow,
   Boxes,
-  Building2,
-  Maximize2,
-  Lock,
-  ChevronDown,
-  ChevronUp
+  Building2
 } from 'lucide-react';
 import {
   getUserThresholdPermissions,
   buildThresholdMap,
   getItemThreshold,
   classifyStockStatus,
-  getStatusBadgeClasses,
   ThresholdEditModal
 } from './CriticalStockControlModal.jsx';
 import { SmartChemicalPurchaseOrderModal } from './SmartChemicalPurchaseOrderModal.jsx';
@@ -64,11 +54,9 @@ import {
   CHEMICAL_VENDORS,
   CH_DAYBOOK,
   CH_VENDORS,
-  CH_POS,
-  AUTHORIZED_CENTRAL_GODOWN_ROLES
+  CH_POS
 } from '../data/nygraGodownRegistersData.js';
 import { CH_ITEMS_FULL } from '../data/nygraFullWorkbookData.js';
-import { computeCanonicalInventory, buildErpSmartGraph } from '../utils/erpSmartEngine.js';
 import { apiFetch, apiUrl, subscribeErpEvents } from '../utils/apiClient.js';
 
 const fmtNum = (v, dec = 2) => {
@@ -260,7 +248,6 @@ export function ChemicalsInventoryView({
             : rawActiveTab || 'dashboard';
   // Isolated sub-module views ('Manager Dashboard', 'Stock Register', 'Vendor Directory', 'Vendors & POs', 'MRP & Reorder', 'Safety & Audit'):
   // Completely omit legacy global chemical header/stats, secondary MRP/lead/safety blocks, and horizontal tabs from DOM
-  const isRegisterPrimaryView = activeTab === 'register';
   const isIsolatedChemSubView =
     activeTab === 'dashboard' ||
     activeTab === 'register' ||
@@ -467,27 +454,7 @@ export function ChemicalsInventoryView({
   };
 
   // Cross-Module Canonical Smart Graph (links Chemicals <-> Production Formulas <-> Brand Master <-> Active Batches)
-  const canonicalInv = useMemo(
-    () =>
-      computeCanonicalInventory({
-        chemicalCatalog,
-        packingCatalog,
-        fgCatalog,
-        godownOps
-      }),
-    [chemicalCatalog, packingCatalog, fgCatalog, godownOps]
-  );
 
-  const smartGraph = useMemo(
-    () =>
-      buildErpSmartGraph({
-        productMasterProfiles,
-        productionFormulas,
-        productionBatchesV2,
-        inventory: canonicalInv
-      }),
-    [productMasterProfiles, productionFormulas, productionBatchesV2, canonicalInv]
-  );
 
   // Pre-index production formulas by normalized ingredient name (handles BOTH material & name keys!)
   const formulaUsageMap = useMemo(() => {
@@ -1030,27 +997,6 @@ export function ChemicalsInventoryView({
     });
   };
 
-  const handleSavePo = async (e) => {
-    e.preventDefault();
-    const nextNo = `PO-CH-2026-${110 + chemData.pos.length}`;
-    if (onAddGodownOp) {
-      await onAddGodownOp({
-        k: 'po',
-        no: nextNo,
-        d: new Date().toISOString().slice(0, 10),
-        v: poModal.v,
-        mat: poModal.mat,
-        q: Number(poModal.q),
-        pr: Number(poModal.pr),
-        eta: poModal.eta,
-        st: 'Ordered',
-        by_role: currentUser?.role_title,
-        by_user: currentUser?.full_name
-      });
-    }
-    setPoModal((p) => ({ ...p, open: false }));
-    notify(`✅ Created Chemical Purchase Order ${nextNo} for ${poModal.q} KG of ${poModal.mat}`);
-  };
 
   const handleAdvancePo = async (po) => {
     if (!canManagePurchaseOrders) return;
@@ -1272,9 +1218,6 @@ export function ChemicalsInventoryView({
     }
   };
 
-  const chemicalGrns = grns.filter(
-    (g) => (g.material_category || '').toLowerCase().includes('chemical') || (g.po_no || '').includes('CHEM')
-  );
 
   return (
     <div className="space-y-5 pb-10">
