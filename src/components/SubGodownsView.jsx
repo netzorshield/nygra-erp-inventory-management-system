@@ -3196,6 +3196,9 @@ export default function SubGodownsView({
                         />
                         <input
                           type="password"
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          spellCheck={false}
                           required
                           minLength={6}
                           placeholder="Initial Password (min 6) *"
@@ -3263,6 +3266,9 @@ export default function SubGodownsView({
                         />
                         <input
                           type="password"
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          spellCheck={false}
                           required
                           minLength={6}
                           placeholder="Initial Password (min 6) *"
@@ -3431,6 +3437,9 @@ export default function SubGodownsView({
                     />
                     <input
                       type="password"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
                       required
                       minLength={6}
                       placeholder="Password (min 6) *"

@@ -293,6 +293,9 @@ export function AddUserModal({ isOpen, onClose, units, subGodowns = [], onSave }
                     </label>
                     <input
                       type="password"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
                       minLength={6}
                       placeholder="Min 6 characters — leave blank to use the server default"
                       value={form.password}

@@ -1485,6 +1485,9 @@ function AppWorkspace() {
                   <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5" />
                   <input
                     type={showLoginPassword ? 'text' : 'password'}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     name="password"
                     required
                     autoComplete="new-password"
