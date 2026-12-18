@@ -773,6 +773,9 @@ export function ProfileView({ currentUser, onSignOut, onUpdateUser }) {
                 <Lock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
                 <input
                   type={showCurPwd ? 'text' : 'password'}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   placeholder="Enter current password"
                   autoComplete="current-password"
                   value={form.current_password}
@@ -796,6 +799,9 @@ export function ProfileView({ currentUser, onSignOut, onUpdateUser }) {
                   <Lock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
                   <input
                     type={showNewPwd ? 'text' : 'password'}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     placeholder="Min 6 characters"
                     autoComplete="new-password"
                     value={form.new_password}
@@ -818,6 +824,9 @@ export function ProfileView({ currentUser, onSignOut, onUpdateUser }) {
                   <Lock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
                   <input
                     type={showConfirmPwd ? 'text' : 'password'}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     placeholder="Re-enter new password"
                     autoComplete="new-password"
                     value={form.confirm_password}

@@ -438,6 +438,32 @@ const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
 const SCRYPT_HEX_RE = /^[0-9a-f]{128}$/i;
 
+// One rule for every way a password is set (Add User, bulk setup, Edit Profile, Set password),
+// so a password is always stored exactly as it will later be typed at sign-in. Before this,
+// Add User trimmed spaces but the other paths did not, so a stray space could make a freshly
+// set password fail at sign-in.
+const PASSWORD_MIN_LENGTH = 6;
+const PASSWORD_MAX_LENGTH = 128;
+function newPasswordProblem(value) {
+  if (typeof value !== 'string' || value.length === 0) return 'Enter a password.';
+  if (value.length < PASSWORD_MIN_LENGTH) return `Password must be at least ${PASSWORD_MIN_LENGTH} characters long.`;
+  if (value.length > PASSWORD_MAX_LENGTH) return `Password must be at most ${PASSWORD_MAX_LENGTH} characters long.`;
+  if (value !== value.trim()) return 'Password cannot start or end with a space.';
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(value)) return 'Password contains a character that cannot be typed at sign-in.';
+  return null;
+}
+
+// Checks a typed password against a stored hash. A space accidentally added at either end
+// (phone keyboards and autofill do this) is forgiven, because no stored password can begin
+// or end with one.
+function passwordMatches(typed, storedHash) {
+  const raw = String(typed ?? '');
+  if (verifyPassword(raw, storedHash)) return true;
+  const trimmed = raw.trim();
+  return trimmed !== raw && trimmed.length > 0 && verifyPassword(trimmed, storedHash);
+}
+
 function hashPassword(plainPassword) {
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(String(plainPassword), salt, 64).toString('hex');
@@ -10849,7 +10875,7 @@ app.post('/api/auth/login', (req, res) => {
     }
 
     // Verify password BEFORE revealing account deactivation status (prevents unauthenticated enumeration)
-    if (!verifyPassword(rawPwd, matched.password_hash)) {
+    if (!passwordMatches(rawPwd, matched.password_hash)) {
       recordLoginFailure(rateKey);
       recordLoginFailure(userRateKey);
       writeAuthSecurityAudit({
@@ -11073,13 +11099,14 @@ app.post('/api/users', (req, res) => {
       return res.status(400).json({ error: `Username "${username}" is already taken.` });
     }
 
-    const suppliedPwd = String(u.password || '').trim();
+    const suppliedPwd = typeof u.password === 'string' ? u.password : '';
     if (!suppliedPwd && (IS_PRODUCTION || !DEFAULT_ERP_PASSWORD)) {
       return res.status(400).json({ error: 'An initial password is required when creating a new user.' });
     }
     const rawPwd = suppliedPwd || DEFAULT_ERP_PASSWORD;
-    if (rawPwd.length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+    const createPwdProblem = newPasswordProblem(rawPwd);
+    if (createPwdProblem) {
+      return res.status(400).json({ error: createPwdProblem });
     }
     const passwordHash = hashPassword(rawPwd);
 
@@ -11186,13 +11213,14 @@ app.put('/api/users/:id', (req, res) => {
     let nextPasswordHash = existing.password_hash;
     const requestedNewPwd = u.new_password !== undefined ? String(u.new_password) : '';
     if (requestedNewPwd.length > 0) {
-      if (requestedNewPwd.length < 6) {
-        return res.status(400).json({ error: 'New password must be at least 6 characters long.' });
+      const putPwdProblem = newPasswordProblem(requestedNewPwd);
+      if (putPwdProblem) {
+        return res.status(400).json({ error: putPwdProblem });
       }
       const isSelfEdit = String(req.auth?.user?.id || '') === String(id);
       const canResetWithoutCurrent = actorIsSuperAdmin && !isSelfEdit;
       if (!canResetWithoutCurrent || u.require_current_password) {
-        if (!u.current_password || !verifyPassword(String(u.current_password), existing.password_hash)) {
+        if (!u.current_password || !passwordMatches(String(u.current_password), existing.password_hash)) {
           return res.status(400).json({ error: 'Current password is incorrect.' });
         }
       }
@@ -11320,12 +11348,13 @@ app.post('/api/users/:id/password', (req, res) => {
   // immutable audit trail, so the actor is always recoverable.
   const isSelfChange = req.auth?.user?.id === id;
   if (isSelfChange) {
-    if (!current_password || !verifyPassword(current_password, existing.password_hash)) {
+    if (!current_password || !passwordMatches(String(current_password), existing.password_hash)) {
       return res.status(400).json({ error: 'Current password is incorrect.' });
     }
   }
-  if (!new_password || String(new_password).length < 6) {
-    return res.status(400).json({ error: 'New password must be at least 6 characters long.' });
+  const setPwdProblem = newPasswordProblem(typeof new_password === 'string' ? new_password : '');
+  if (setPwdProblem) {
+    return res.status(400).json({ error: setPwdProblem });
   }
   // A reset that just puts the account back on the shared seed password helps nobody.
   if (DEFAULT_ERP_PASSWORD && String(new_password) === DEFAULT_ERP_PASSWORD) {
@@ -16903,13 +16932,14 @@ function provisionSubGodownStaffMember({ godown, roleType, spec, actorId }) {
       throw new Error(`${roleTitle}: Username "${username}" is already taken.`);
     }
     // Same rule as Admin > Add User: require an explicit initial password unless SEED_SUPERADMIN_PASSWORD is set in dev.
-    const suppliedPwd = String(spec.password || '').trim();
+    const suppliedPwd = typeof spec.password === 'string' ? spec.password : '';
     if (!suppliedPwd && (IS_PRODUCTION || !DEFAULT_ERP_PASSWORD)) {
       throw new Error(`${roleTitle}: An initial password is required.`);
     }
     const rawPwd = suppliedPwd || DEFAULT_ERP_PASSWORD;
-    if (rawPwd.length < 6) {
-      throw new Error(`${roleTitle}: Password must be at least 6 characters long.`);
+    const bulkPwdProblem = newPasswordProblem(rawPwd);
+    if (bulkPwdProblem) {
+      throw new Error(`${roleTitle}: ${bulkPwdProblem}`);
     }
     if (!/^[a-z0-9._-]{2,40}$/.test(username)) {
       throw new Error(`${roleTitle}: Username may use only letters, numbers, dot, dash and underscore (2-40 characters).`);
