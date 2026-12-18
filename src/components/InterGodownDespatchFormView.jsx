@@ -3,17 +3,13 @@ import {
   Printer,
   RotateCcw,
   PenTool,
-  FileCheck,
   Lock,
   Undo2,
-  Save,
   CheckCircle2,
   Plus,
   Trash2,
   Truck,
-  CopyCheck,
   ArrowRightLeft,
-  Download,
   Filter,
   Sparkles,
   AlertTriangle,
@@ -21,7 +17,6 @@ import {
   Building2,
   ClipboardCheck,
   Search,
-  Copy,
   FileSpreadsheet,
   ShieldCheck,
   Clock,
@@ -30,22 +25,15 @@ import {
   Inbox,
   ArrowUpRight,
   TrendingUp,
-  Check,
-  Eye,
-  RefreshCw,
   Layers,
-  ChevronRight,
   PackageOpen,
   QrCode,
-  ArrowDownToLine,
   ArrowLeft
 } from 'lucide-react';
 import { FG_ITEMS_FULL } from '../data/nygraFullWorkbookData.js';
 import { FG_DAYBOOK, FG_DAMAGES } from '../data/nygraGodownRegistersData.js';
 import { HierarchicalFgSkuPicker } from './HierarchicalFgSkuPicker.jsx';
 import { NEGATIVE_STOCK_ERROR, validateAggregateDeductions } from '../utils/stockValidation.js';
-import { canExportCsv } from '../utils/granularPermissions.js';
-import { downloadCsvChunked } from '../utils/secureExportUtils.js';
 import { apiUrl } from '../utils/apiClient.js';
 
 // ===================================================================
@@ -1610,108 +1598,11 @@ export function InterGodownDespatchFormView({
     showToast(`Created new blank IGDF sheet IGDF-2026-${nextSeq} for ${branch}.`);
   };
 
-  const handleDuplicateCurrentSheet = () => {
-    const today = new Date().toISOString().split('T')[0];
-    const nextSeq = (despatchForms?.length || 0) + 1120;
-    const newId = `IGDF-${Date.now().toString().slice(-6)}`;
 
-    setSelectedFormId(newId);
-    setFormNo(`IGDF-2026-${nextSeq}`);
-    setOrderDate(today);
-    setDespatchDate(today);
-    resetAllSignatureFields();
-    setVerifierName('');
-    setVerifierRole('');
-    setVerificationDate('');
-    setDigitalSignature('');
-    setSignatureTimestamp('');
-    setSignatureHash('');
-    setIsConfirmed(false);
-    setStatus('Draft (Cloned)');
-    setSyncedToInventory(false);
-    setItems((prev) => prev.map((r) => ({ ...r, received: '' })));
-    setActiveTab('sheet');
-    showToast(`Cloned into new Draft IGDF-2026-${nextSeq} (ready for new trip).`);
-  };
 
-  const handleLoadSampleIgdf1109 = () => {
-    setFormNo('IGDF-2026-1109');
-    setShipTo('Calicut Godown');
-    setOrderDate('2026-11-05');
-    setDespatchDate('2026-11-09');
-    setVehicleNo('KL73F6761');
-    setDriverName('Mahendran');
-    setAddStaff('Riyas K.');
-    resetAllSignatureFields();
-    setVerifierName('');
-    setVerifierRole('');
-    setVerificationDate('');
-    setDigitalSignature('');
-    setSignatureTimestamp('');
-    setSignatureHash('');
-    setIsConfirmed(false);
-    setStatus('In-Transit to Calicut Godown');
-    setSyncedToInventory(false);
-    const sampleIssued = DEFAULT_28_DESPATCH_ITEMS
-      .filter((r) => Number(r.dispatch || 0) > 0)
-      .map((r, idx) => ({ ...r, sl: idx + 1, isIssued: true }));
-    setItems(sampleIssued);
-    setActiveTab('sheet');
-    showToast('Loaded standard IGDF-2026-1109 (130 Boxes • Vehicle KL73F6761).');
-  };
 
-  const handleClearQuantities = () => {
-    setItems((prev) => prev.map((r) => ({ ...r, order: '', dispatch: '', received: '' })));
-    showToast('Cleared all quantities on current sheet.');
-  };
 
-  const handleAutoFillOrderFromBranchNeeds = () => {
-    let filledCount = 0;
-    setItems((prev) =>
-      prev.map((r) => {
-        const brInfo = branchStockMap[r.fgMatch];
-        const pack = Number(r.packSize || 12);
-        if (brInfo) {
-          const targetUnits = Math.max(brInfo.reorderUnits * 2, pack * 15);
-          const deficitUnits = Math.max(0, targetUnits - brInfo.closingUnits);
-          if (deficitUnits > 0) {
-            const boxesNeeded = Math.max(5, Math.ceil(deficitUnits / pack));
-            filledCount++;
-            return { ...r, order: String(boxesNeeded) };
-          }
-        } else if ([1, 3, 7, 13, 14, 21, 24].includes(r.sl)) {
-          filledCount++;
-          const stdIndent = r.sl === 13 || r.sl === 14 ? 50 : r.sl === 7 ? 30 : 20;
-          return { ...r, order: String(stdIndent) };
-        }
-        return r;
-      })
-    );
-    setStatus(`Branch Indent Generated (${matchedBranchKey})`);
-    showToast(`Auto-filled Indent boxes for ${filledCount} SKUs based on ${shipTo} stock deficits.`);
-  };
 
-  const handleCopyOrderToDespatch = () => {
-    setItems((prev) =>
-      prev.map((r) => ({
-        ...r,
-        dispatch: r.order !== '' && Number(r.order) > 0 ? r.order : r.dispatch
-      }))
-    );
-    setStatus(`Despatched from Wayanad Main FG Godown`);
-    showToast('Copied Order boxes into Despatch column.');
-  };
-
-  const handleMatchReceivedToDespatch = () => {
-    setItems((prev) =>
-      prev.map((r) => ({
-        ...r,
-        received: r.dispatch !== '' && Number(r.dispatch) >= 0 ? r.dispatch : r.received
-      }))
-    );
-    setStatus(`Verified & Received at ${shipTo}`);
-    showToast('Auto-verified: Received boxes = Despatch boxes (0 difference).');
-  };
 
   const handleRowChange = (sl, field, val) => {
     setItems((prev) => prev.map((row) => (row.sl === sl ? { ...row, [field]: val } : row)));
@@ -1844,13 +1735,6 @@ export function InterGodownDespatchFormView({
     let syncedForms = 0;
     let totalDispatchedBoxesAll = 0;
     let totalDispatchValAll = 0;
-    let inboundReturnCount = 0;
-    let inboundReturnBoxes = 0;
-    let inboundReturnVal = 0;
-    let productionInwardCount = 0;
-    let productionInwardBoxes = 0;
-    let outwardCount = 0;
-    let outwardBoxes = 0;
     const shortageLines = [];
     const destinationStats = {};
     const fleetStats = {};
@@ -1867,9 +1751,6 @@ export function InterGodownDespatchFormView({
         Boolean(f.is_return) ||
         st.includes('return') ||
         (Number(f.total_received || 0) > 0 && Number(f.total_despatch || 0) === 0);
-      const isProd =
-        f.trip_type === 'production_inward' ||
-        st.includes('production');
 
       let parsed = [];
       try {
@@ -1911,18 +1792,6 @@ export function InterGodownDespatchFormView({
           });
         }
       });
-
-      if (isRet) {
-        inboundReturnCount++;
-        inboundReturnBoxes += (Number(f.total_received) || formBoxes);
-        inboundReturnVal += formVal;
-      } else if (isProd) {
-        productionInwardCount++;
-        productionInwardBoxes += (Number(f.total_received) || formBoxes);
-      } else {
-        outwardCount++;
-        outwardBoxes += (Number(f.total_despatch) || formBoxes);
-      }
 
       totalDispatchedBoxesAll += formBoxes;
       totalDispatchValAll += formVal;
@@ -2118,94 +1987,6 @@ export function InterGodownDespatchFormView({
   }, [despatchForms, regSearch, regStatusFilter]);
 
   // Save / Dispatch Form Action
-  const handleSaveForm = async (syncInventory = false, markInTransit = false) => {
-    if (isSubmittingForm) return;
-    let nextStatus = status;
-    if (markInTransit) {
-      nextStatus = `In-Transit to ${shipTo}`;
-    } else if (syncInventory) {
-      nextStatus = totals.shortageSkuCount > 0
-        ? `Stock Synced (${totals.diffBoxesSum} Bx Shortage Logged)`
-        : 'Verified & Stock Synced in ERP';
-    }
-
-    const issuedOnlyItems = items.filter(
-      (r) =>
-        (r.dispatch !== '' && Number(r.dispatch) > 0) ||
-        (r.received !== '' && Number(r.received) > 0) ||
-        (r.order !== '' && Number(r.order) > 0) ||
-        r.isIssued
-    );
-
-    const payload = {
-      id: selectedFormId,
-      form_no: formNo,
-      ship_to: shipTo,
-      order_date: orderDate,
-      despatch_date: despatchDate,
-      vehicle_no: vehicleNo,
-      driver_name: driverName,
-      add_staff: addStaff,
-      qc_checked_by: activeSignatures.qcCheckedBy ? (roleSignatures.qcCheckedBy?.name || qcCheckedBy).trim() : '',
-      despatched_by: activeSignatures.despatchedBy ? (roleSignatures.despatchedBy?.name || despatchedBy).trim() : '',
-      driver_sign: activeSignatures.driverSign ? (roleSignatures.driverSign?.name || driverSign).trim() : '',
-      received_by: activeSignatures.receivedBy ? (roleSignatures.receivedBy?.name || receivedBy).trim() : '',
-      role_signatures: {
-        qcCheckedBy: activeSignatures.qcCheckedBy ? roleSignatures.qcCheckedBy : null,
-        despatchedBy: activeSignatures.despatchedBy ? roleSignatures.despatchedBy : null,
-        driverSign: activeSignatures.driverSign ? roleSignatures.driverSign : null,
-        receivedBy: activeSignatures.receivedBy ? roleSignatures.receivedBy : null
-      },
-      status: nextStatus,
-      items: issuedOnlyItems,
-      syncInventory: Boolean(syncInventory || markInTransit),
-      syncFgOutward: Boolean(syncInventory || markInTransit),
-      created_by: `${currentUser?.full_name || 'Vinod Kumar'} (${currentUser?.role_title || 'Main Godown In-Charge'})`,
-      by_user: currentUser?.full_name || 'Vinod Kumar',
-      by_role: currentUser?.role_title || 'Main Godown In-Charge',
-      verifier_name: verifierName,
-      verifier_role: verifierRole,
-      verification_date: verificationDate,
-      digital_signature: digitalSignature,
-      signature_timestamp: signatureTimestamp,
-      signature_hash: signatureHash,
-      is_confirmed: isConfirmed ? 1 : 0
-    };
-
-    setIsSubmittingForm(true);
-    try {
-      const res = await fetch(apiUrl('/api/despatch-forms'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        showToast(json.error || NEGATIVE_STOCK_ERROR, 'warning');
-        return;
-      }
-      if (json.id) setSelectedFormId(json.id);
-      setStatus(nextStatus);
-      if (syncInventory || markInTransit) setSyncedToInventory(true);
-      if (onRefresh) await onRefresh();
-
-      if (syncInventory) {
-        showToast(
-          `✅ Form ${formNo} Verified & Stock Synced! Credited ${totals.receivedBoxes} Boxes to ${shipTo} & debited from Main FG Godown (−Out).`
-        );
-      } else if (markInTransit) {
-        showToast(
-          `🚚 Form ${formNo} Marked In-Transit on ${vehicleNo} (${driverName}) to ${shipTo}! Debited ${totals.dispatchBoxes} Boxes from Main Godown FG (−Out).`
-        );
-      } else {
-        showToast(`💾 Saved IGDF Form ${formNo} draft successfully.`);
-      }
-    } catch (err) {
-      showToast(`Error saving IGDF form: ${err.message}`, 'warning');
-    } finally {
-      setIsSubmittingForm(false);
-    }
-  };
 
 
 
@@ -2230,68 +2011,6 @@ export function InterGodownDespatchFormView({
     }
   };
 
-  const handleExportCsv = () => {
-    if (!canExportCsv(currentUser)) return;
-    const rows = [
-      ['MALABAR MYLEGACY LLP - INTER-GODOWN DESPATCH & RETURN VERIFICATION FORM'],
-      ['Form No', formNo, 'Ship To', shipTo, 'Order Date', orderDate, 'Despatch Date', despatchDate],
-      ['Vehicle No', vehicleNo, 'Driver', driverName, 'Add. Staff', addStaff, 'Status', status],
-      [],
-      [
-        'Sl. No.',
-        'Description of Goods',
-        'Brand',
-        'Packing / Unit',
-        'Units per Box',
-        'Order (Boxes)',
-        'Despatch (Boxes)',
-        'Despatch (Units)',
-        'Received (Boxes)',
-        'Received (Units)',
-        'Diff (Boxes)',
-        'Est. Value (INR)'
-      ]
-    ];
-    items.forEach((r) => {
-      const o = r.order === '' ? 0 : Number(r.order);
-      const d = r.dispatch === '' ? 0 : Number(r.dispatch);
-      const rec = r.received === '' ? 0 : Number(r.received);
-      const pack = Number(r.packSize || 1);
-      const val = d * pack * Number(r.unitPrice || 180);
-      rows.push([
-        r.sl,
-        r.desc,
-        r.brand || 'NYGRA',
-        r.unit,
-        pack,
-        o || '',
-        d || '',
-        d ? d * pack : '',
-        r.received === '' ? '' : rec,
-        r.received === '' ? '' : rec * pack,
-        r.dispatch !== '' || r.received !== '' ? d - rec : '',
-        val || ''
-      ]);
-    });
-    rows.push([]);
-    rows.push([
-      '',
-      'TOTAL',
-      '',
-      '',
-      '',
-      totals.orderBoxes,
-      totals.dispatchBoxes,
-      totals.dispatchUnits,
-      totals.receivedBoxes,
-      totals.receivedUnits,
-      totals.diffBoxesSum,
-      totals.dispatchValue
-    ]);
-
-    downloadCsvChunked(`${formNo || 'IGDF'}_${String(shipTo || 'DESPATCH').replace(/\s+/g, '_')}.csv`, rows);
-    showToast(`Exported ${formNo} to CSV.`);
-  };
 
   const destinationOptions = useMemo(() => {
     const base = Object.keys(DESTINATION_PRESETS);
@@ -3853,7 +3572,6 @@ export function InterGodownDespatchFormView({
                   filteredItems.map((r, rowIdx) => {
                     const pack = Number(r.packSize || 12);
                     const price = Number(r.unitPrice || 180);
-                    const o = r.order === '' || r.order === undefined ? 0 : Number(r.order);
                     const d = r.dispatch === '' || r.dispatch === undefined ? 0 : Number(r.dispatch);
                     const rec = r.received === '' || r.received === undefined ? null : Number(r.received);
                     const diff = rec !== null ? d - rec : r.dispatch !== '' ? d : '';

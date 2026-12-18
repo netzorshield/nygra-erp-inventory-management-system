@@ -1,8 +1,25 @@
 import React from 'react';
 import {
-  Calendar as CalendarIcon, ChevronLeft, ChevronRight, Download, Plus,
-  FileText, Users, BarChart3, Search, SquarePen, User, LogOut, Globe,
-  CheckCircle2, AlertTriangle, Lock, Eye, EyeOff, KeyRound, Camera, Upload, Trash2
+  Calendar as CalendarIcon,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Plus,
+  FileText,
+  Search,
+  SquarePen,
+  User,
+  LogOut,
+  Globe,
+  CheckCircle2,
+  AlertTriangle,
+  Lock,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Camera,
+  Upload,
+  Trash2
 } from 'lucide-react';
 import { UserAvatar, readProfileImageFile } from './UserAvatar.jsx';
 

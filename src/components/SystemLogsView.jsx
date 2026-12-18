@@ -1,10 +1,33 @@
 import React from 'react';
 import {
-  History, Clock, Search, Download, Filter, RefreshCw, ShieldCheck,
-  CheckCircle2, AlertTriangle, ArrowUpDown, Laptop, LogIn, LogOut,
-  Edit3, PlusCircle, MinusCircle, FileText, Activity, ShieldAlert,
-  UserCheck, Building2, Package, Droplets, Boxes, Truck, Eye, Check, Sliders, ArrowRight,
-  Trash2, Archive, Lock, Database, Play
+  History,
+  Clock,
+  Search,
+  Download,
+  RefreshCw,
+  ShieldCheck,
+  CheckCircle2,
+  ArrowUpDown,
+  LogIn,
+  LogOut,
+  Edit3,
+  PlusCircle,
+  MinusCircle,
+  FileText,
+  Activity,
+  ShieldAlert,
+  UserCheck,
+  Building2,
+  Package,
+  Droplets,
+  Boxes,
+  Truck,
+  Sliders,
+  ArrowRight,
+  Trash2,
+  Lock,
+  Database,
+  Play
 } from 'lucide-react';
 import { UserAvatar } from './UserAvatar.jsx';
 import { canExportCsv } from '../utils/granularPermissions.js';

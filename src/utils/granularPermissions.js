@@ -127,7 +127,6 @@ export function canExportCsv(user) {
   if (!user) return false;
   const role = String(user.role_title || '').toLowerCase();
   const cat = String(user.role_category || '').toLowerCase();
-  const fullName = String(user.full_name || '').toLowerCase();
 
   const isSuperAdmin =
     String(user.id || '').trim().toUpperCase() === 'USR-01' ||
@@ -177,7 +176,6 @@ export function isStoreCustodianRole(user) {
   const role = String(user.role_title || '').toLowerCase();
   const cat = String(user.role_category || '').toLowerCase();
   const unitId = String(user.unit_id || '').toUpperCase();
-  const fullName = String(user.full_name || '').toLowerCase();
 
   const isSuperOrAdmin =
     String(user.id || '').trim().toUpperCase() === 'USR-01' ||
@@ -304,7 +302,6 @@ export function canEditVendorNameField(user, savedPermissionsList = []) {
   const role = String(user.role_title || '').toLowerCase();
   const cat = String(user.role_category || '').toLowerCase();
   const unitId = String(user.unit_id || '').toUpperCase();
-  const fullName = String(user.full_name || '').toLowerCase();
 
   // 1. Admin / Super Admin / Director / MD / CEO -> Full Edit Access
   const isAdminOrSuperAdmin =
@@ -360,7 +357,6 @@ export function canAccessVendorDirectory(user, savedPermissionsList = []) {
   const role = String(user.role_title || '').toLowerCase();
   const cat = String(user.role_category || '').toLowerCase();
   const unitId = String(user.unit_id || '').toUpperCase();
-  const fullName = String(user.full_name || '').toLowerCase();
 
   // 1. Admin / Super Admin / Director / MD / CEO
   const isAdminAccount =

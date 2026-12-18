@@ -1,10 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import {
   Shield,
-  ShieldCheck,
   ShieldAlert,
   Lock,
-  Unlock,
   Search,
   CheckCircle2,
   RotateCcw,
@@ -13,12 +11,6 @@ import {
   Package,
   Boxes,
   Sliders,
-  Eye,
-  Edit3,
-  PlusCircle,
-  Trash2,
-  AlertTriangle,
-  UserCheck,
   ShoppingCart
 } from 'lucide-react';
 import { UserAvatar } from './UserAvatar.jsx';

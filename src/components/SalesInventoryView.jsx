@@ -5,19 +5,16 @@ import { downloadCsvChunked } from '../utils/secureExportUtils.js';
 import {
   MapPin,
   ShoppingBag,
-  Truck,
   IndianRupee,
   Search,
   Plus,
   Edit3,
   Trash2,
   Download,
-  CheckCircle2,
   Navigation,
   Building2,
   Users,
   Package,
-  Filter,
   X,
   ArrowUpRight
 } from 'lucide-react';

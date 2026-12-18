@@ -4,26 +4,20 @@ import {
   X,
   FileText,
   Calculator,
-  Scale,
   Package,
   Layers,
   Tag,
-  ShieldCheck,
   AlertTriangle,
-  AlertCircle,
   CheckCircle2,
   ClipboardCheck,
-  Sparkles,
   Lock,
   Unlock,
-  RotateCcw,
   ChevronDown,
   ArrowRight,
   Plus,
   Weight
 } from 'lucide-react';
 import {
-  PHENYLE_COMBO_STICKERS,
   getPhenyleVariantsByBrand,
   getPhenyleComboStickerByBrand,
   findPhenyleStickerBySku

@@ -69,7 +69,6 @@ const snap=(d)=>{const m={};for(const r of d.prepare('SELECT module,item_key,qty
 let db=open();
 const balBefore=snap(db);
 const opsBefore=db.prepare('SELECT COUNT(*) c FROM godown_ops').get().c;
-const logsBefore=db.prepare('SELECT COUNT(*) c FROM system_logs').get().c;
 
 // ---- 1. preview ----
 const plan=planArchive(db,'2026-12-05');
@@ -143,8 +142,13 @@ catch(e){ blocked=true; why=e.message.slice(0,70); }
 check('the app cannot modify the archive (opened read-only)', blocked, why);
 
 // ---- 6. size readout ----
+// A scratch backup folder with one file, so the check runs on any machine (it used to read a
+// hardcoded folder on one Windows PC and failed everywhere else).
+const BAKDIR=path.join(WORKDIR,'backups');
+fs.mkdirSync(BAKDIR,{recursive:true});
+fs.writeFileSync(path.join(BAKDIR,'nygra_erp-test-backup.sqlite.gz'),'scratch backup placeholder');
 const d2=open();
-const rep=databaseSizeReport(d2,SCRATCH,{warnMb:1,criticalMb:2048,archiveDir:ARCDIR,backupDir:'C:/Users/Absalom/Documents/nygra-erp-backups'});
+const rep=databaseSizeReport(d2,SCRATCH,{warnMb:1,criticalMb:2048,archiveDir:ARCDIR,backupDir:BAKDIR});
 d2.close();
 check('size readout reports a size and a level', rep.totalMb>0 && ['ok','warning','critical'].includes(rep.level), `${rep.totalMb} MB level=${rep.level}`);
 check('size readout lists the biggest objects', rep.biggestObjects.length>0, rep.biggestObjects.slice(0,3).map(b=>b.name).join(', '));

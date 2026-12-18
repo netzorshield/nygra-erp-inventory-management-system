@@ -52,6 +52,11 @@ services:
       # then have every account change its password.
       - key: SEED_SUPERADMIN_PASSWORD
         generateValue: true
+      # 32-byte AES-256 key for the Super Admin credential vault ("Show current
+      # password"). Render generates a base64 256-bit value. Never change or delete
+      # it once set: stored copies only decrypt with the key that sealed them.
+      - key: CREDENTIAL_VAULT_KEY
+        generateValue: true
       # The Vercel origin(s) that may call this API, comma-separated.
       - key: CORS_ALLOWED_ORIGINS
         sync: false

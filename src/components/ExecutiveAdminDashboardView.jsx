@@ -19,7 +19,6 @@ import {
   ArrowRight,
   ArrowUpRight,
   ArrowDownLeft,
-  ShieldCheck,
   Package,
   Droplets,
   Boxes

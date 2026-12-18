@@ -13,28 +13,22 @@ import {
   Lock,
   Sparkles,
   FileText,
-  BookOpen,
   X,
   Edit2,
   Tag,
   Sliders,
-  Layers,
   Box,
-  PlusCircle,
-  HelpCircle,
   RotateCcw,
   ArrowUpRight,
   ArrowDownLeft,
   Calculator,
   History,
-  Building2,
   Scale,
   Check,
   RefreshCw,
   ClipboardList,
   ShieldAlert,
-  AlertOctagon,
-  Info
+  AlertOctagon
 } from 'lucide-react';
 import { isSuperAdminUser } from './SystemLogsView.jsx';
 import {
@@ -55,12 +49,9 @@ import { HierarchicalFgSkuPicker } from './HierarchicalFgSkuPicker.jsx';
 import { apiUrl } from '../utils/apiClient.js';
 import { resolvePcsPerBox, pcsToBoxStats, boxesToPcs, formatPcsPerBoxBadge } from '../utils/pcsBoxUtils.js';
 import {
-  FG_BRAND_SUMMARY,
-  FG_CHANNEL_DISTRIBUTION,
   FG_MASTER_ITEMS,
   FG_DAYBOOK,
-  FG_DAMAGES,
-  AUTHORIZED_CENTRAL_GODOWN_ROLES
+  FG_DAMAGES
 } from '../data/nygraGodownRegistersData.js';
 import { FG_ITEMS_FULL } from '../data/nygraFullWorkbookData.js';
 
@@ -271,9 +262,9 @@ export function FactoryAndGodownView({
     ],
     error: ''
   });
-  const [modalBrandFilter, setModalBrandFilter] = useState('All');
-  const [modalSkuSearch, setModalSkuSearch] = useState('');
-  const [modalChannelGroup, setModalChannelGroup] = useState('All');
+  const [, setModalBrandFilter] = useState('All');
+  const [, setModalSkuSearch] = useState('');
+  const [, setModalChannelGroup] = useState('All');
   const [showOperationSwitcher, setShowOperationSwitcher] = useState(false);
 
   const [dmgModal, setDmgModal] = useState({
@@ -313,9 +304,6 @@ export function FactoryAndGodownView({
   };
 
   // Strict 4-Role RBAC Gate: Main Godown Manager, Main Godown In-Charge, CEO, MD
-  const isAuthorizedForCentralRegisters = AUTHORIZED_CENTRAL_GODOWN_ROLES.includes(
-    currentUser?.role_title
-  );
 
   // Compute live Finished Goods Main Godown Inventory + Daybook + Damages + Channel Analytics
   const fgGodownData = useMemo(() => {
@@ -917,36 +905,6 @@ export function FactoryAndGodownView({
     }
   };
 
-  const handleSaveChannelOption = async (e) => {
-    e.preventDefault();
-    if (!optionManagerModal.name.trim()) return;
-    try {
-      if (optionManagerModal.editingId) {
-        const res = await fetch(apiUrl(`/api/fg-channel-options/${optionManagerModal.editingId}`), {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(optionManagerModal)
-        });
-        const out = await res.json();
-        if (!res.ok) throw new Error(out.error || 'Failed to update option');
-        if (onRefresh) await onRefresh();
-        notify(`✅ Updated Option "${out.name}" across Main Godown FG!`);
-      } else {
-        const res = await fetch(apiUrl('/api/fg-channel-options'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(optionManagerModal)
-        });
-        const out = await res.json();
-        if (!res.ok) throw new Error(out.error || 'Failed to create option');
-        if (onRefresh) await onRefresh();
-        notify(`✅ Added New Channel / Van Option "${out.name}"!`);
-      }
-      setOptionManagerModal((prev) => ({ ...prev, open: false }));
-    } catch (err) {
-      alert(err.message);
-    }
-  };
 
   // Catalog Management Handlers (Brands & Products)
   const openAddProductModal = (prefillBrand = 'NYGRA') => {
@@ -1106,18 +1064,6 @@ export function FactoryAndGodownView({
     }
   };
 
-  const handleDeleteBrand = async (id, code) => {
-    if (!window.confirm(`Are you sure you want to delete brand "${code}"?`)) return;
-    try {
-      const res = await fetch(apiUrl(`/api/fg-brands/${id}`), { method: 'DELETE' });
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error || 'Failed to delete brand');
-      notify(`🗑️ Brand "${code}" deleted.`);
-      if (onRefresh) await onRefresh();
-    } catch (err) {
-      alert(`Cannot delete brand: ${err.message}`);
-    }
-  };
 
   const openEntryFor = (itemName, tp = 'out', defaultParty = '', entrySubtype = '') => {
     const firstOutName = channelCatalog.find((c) => c.defaultOp === 'out')?.name || 'DAISION 9757';
@@ -1523,7 +1469,6 @@ export function FactoryAndGodownView({
 
       let totalUnits = 0;
       let totalLoss = 0;
-      let totalBoxes = 0;
 
       try {
         for (const line of validLines) {
@@ -1531,12 +1476,9 @@ export function FactoryAndGodownView({
           const q = parseFloat(line.q || 0);
           const unitRate = Number(it?.unitPrice || 165);
           const rowLoss = Math.round(q * unitRate);
-          const packSz = Number(it?.packSize || 12);
-          const rowBoxes = packSz > 0 ? +(q / packSz).toFixed(1) : 0;
 
           totalUnits += q;
           totalLoss += rowLoss;
-          totalBoxes += rowBoxes;
 
           if (onAddGodownOp) {
             await onAddGodownOp({
@@ -4080,11 +4022,6 @@ export function FactoryAndGodownView({
             : Boolean(multiSummary.validCount > 0 && multiSummary.overdrawnRows.length === 0 && multiAggCheck.valid);
 
         // Channel Groups & Filtered Channel Chips
-        const channelGroups = ['All', ...new Set(channelCatalog.map((c) => c.group).filter(Boolean))];
-        const visibleChannels =
-          modalChannelGroup === 'All'
-            ? channelCatalog
-            : channelCatalog.filter((c) => c.group === modalChannelGroup);
         const selectedOpt = channelCatalog.find((c) => c.name === entryModal.p);
         const isVanExec = selectedOpt && (selectedOpt.group || '').toLowerCase().includes('van');
         const resolvedPartyLabel =
@@ -4093,13 +4030,6 @@ export function FactoryAndGodownView({
             : entryModal.p;
 
         // Modal Brand & Search Filtered SKUs
-        const brandList = ['All', ...Object.keys(fgGodownData.byBrand)];
-        const modalFilteredSkus = fgGodownData.items.filter((it) => {
-          if (modalBrandFilter !== 'All' && it.c !== modalBrandFilter) return false;
-          const q = modalSkuSearch.trim().toLowerCase();
-          if (q && !it.n.toLowerCase().includes(q) && !it.c.toLowerCase().includes(q)) return false;
-          return true;
-        });
 
         // Recent Daybook History for Selected SKU (Duplicate Prevention Telemetry)
         const skuRecentTx = fgGodownData.tx.filter((t) => t.i === entryModal.i).slice(0, 5);
@@ -5443,13 +5373,6 @@ export function FactoryAndGodownView({
           '__CUSTOM__'
         ];
 
-        const brandList = ['All', ...Object.keys(fgGodownData.byBrand)];
-        const modalFilteredSkus = fgGodownData.items.filter((it) => {
-          if (dmgModal.brandFilter !== 'All' && it.c !== dmgModal.brandFilter) return false;
-          const q = (dmgModal.skuSearch || '').trim().toLowerCase();
-          if (q && !it.n.toLowerCase().includes(q) && !it.c.toLowerCase().includes(q)) return false;
-          return true;
-        });
 
         const setBoxPreset = (bxCount) => {
           const unitsVal = +(bxCount * packSz).toFixed(2);

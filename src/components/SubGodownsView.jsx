@@ -19,7 +19,6 @@ import {
   Edit3,
   BookOpen,
   UserPlus,
-  UserMinus,
   Lock,
   X,
   Unlink,

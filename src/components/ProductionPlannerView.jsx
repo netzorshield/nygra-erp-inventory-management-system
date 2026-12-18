@@ -13,10 +13,8 @@ import {
   AlertTriangle,
   RefreshCw,
   Calendar,
-  Layers,
   Box,
   ArrowRight,
-  Factory,
   Sparkles,
   Zap,
   X,
@@ -143,19 +141,6 @@ export function ProductionPlannerView({
   const [previewPackingSlip, setPreviewPackingSlip] = useState(null);
   const [togglingDoneId, setTogglingDoneId] = useState('');
   const [togglingPackingConfirmId, setTogglingPackingConfirmId] = useState('');
-
-  // Direct Finished Goods Entry Form (updates Main Godown FG Ledger with Production Batch No & Packing No)
-  const [fgEntryForm, setFgEntryForm] = useState({
-    entry_date: todayStr(),
-    production_batch_no: '',
-    packing_no: '',
-    finished_product: '',
-    boxes: '',
-    quantity: '',
-    notes: ''
-  });
-  const [fgEntrySaving, setFgEntrySaving] = useState(false);
-  const [fgEntryError, setFgEntryError] = useState('');
 
   const TAB_TO_NAV_ID = useMemo(
     () => ({
@@ -995,19 +980,6 @@ export function ProductionPlannerView({
   };
 
   // Filtered Lists
-  const filteredVouchers = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return (plannerState.vouchers || []).filter((v) => {
-      if (statusFilter !== 'ALL' && v.status !== statusFilter) return false;
-      if (!q) return true;
-      return (
-        String(v.batch_no || '').toLowerCase().includes(q) ||
-        String(v.voucher_no || '').toLowerCase().includes(q) ||
-        String(v.formula_name || '').toLowerCase().includes(q) ||
-        String(v.finished_product || '').toLowerCase().includes(q)
-      );
-    });
-  }, [plannerState.vouchers, searchQuery, statusFilter]);
 
   const handleTogglePackingConfirm = async (j, markConfirmed = true) => {
     if (!access.canEditPackingJournal) return;
@@ -1181,86 +1153,6 @@ export function ProductionPlannerView({
     [data?.fgCatalog]
   );
 
-  const handleSubmitFgEntry = async (e) => {
-    e.preventDefault();
-    setFgEntryError('');
-    const sku = String(fgEntryForm.finished_product || '').trim();
-    const batchNo = String(fgEntryForm.production_batch_no || '').trim().toUpperCase();
-    const packingNo = String(fgEntryForm.packing_no || '').trim().toUpperCase();
-    const qty = Number(fgEntryForm.quantity || 0);
-    const entryDate = fgEntryForm.entry_date || todayStr();
-
-    if (!batchNo) {
-      setFgEntryError('Production Batch Number is required.');
-      return;
-    }
-    if (!packingNo) {
-      setFgEntryError('Packing Number is required.');
-      return;
-    }
-    if (!sku) {
-      setFgEntryError('Please select a Finished Product SKU.');
-      return;
-    }
-    if (!Number.isFinite(qty) || qty <= 0) {
-      setFgEntryError('Please enter a valid positive quantity.');
-      return;
-    }
-
-    const packSize = getFgPackSize(sku);
-    const boxes = +(qty / packSize).toFixed(2);
-    const payload = {
-      k: 'tx',
-      m: 'fg',
-      d: entryDate,
-      i: sku,
-      o: 0,
-      n: qty,
-      p: 'MAIN GODOWN',
-      r: `[PRODUCTION INWARD] Batch ${batchNo} · Pack ${packingNo}`,
-      production_batch_no: batchNo,
-      packing_no: packingNo,
-      notes: fgEntryForm.notes
-        ? `${fgEntryForm.notes.trim()} · Batch ${batchNo} · Packing ${packingNo} (${boxes} Cartons)`
-        : `FG Entry · Batch ${batchNo} · Packing ${packingNo} · +${qty} Units (${boxes} Cartons)`,
-      by_role: currentUser?.role_title || 'Production Planner',
-      by_user: currentUser?.full_name || 'Production Planner'
-    };
-
-    setFgEntrySaving(true);
-    try {
-      if (onAddGodownOp) {
-        await onAddGodownOp(payload);
-      } else {
-        const res = await fetch(apiUrl('/api/godown-ops'), {
-          method: 'POST',
-          headers: actorHeaders,
-          body: JSON.stringify(payload)
-        });
-        const json = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(json.error || 'Failed to post Finished Goods entry.');
-      }
-      setFgEntryForm({
-        entry_date: todayStr(),
-        production_batch_no: '',
-        packing_no: '',
-        finished_product: sku,
-        boxes: '',
-        quantity: '',
-        notes: ''
-      });
-      showBanner(
-        true,
-        `Posted Finished Goods Entry (+${fmtNum(qty, 0)} units of ${sku} · Batch ${batchNo} · Packing ${packingNo}) — Main Godown FG Ledger updated.`
-      );
-      await fetchPlannerState();
-      if (onRefresh) onRefresh();
-    } catch (err) {
-      setFgEntryError(err.message || 'Failed to submit Finished Goods entry.');
-    } finally {
-      setFgEntrySaving(false);
-    }
-  };
 
   const unifiedFgLogs = useMemo(() => {
     const journalNoById = new Map(

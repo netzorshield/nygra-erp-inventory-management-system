@@ -1,11 +1,53 @@
 import React from 'react';
 import {
-  LayoutGrid, Calendar, FileText, Shield, LogOut, Search,
-  Bell, ChevronLeft, ChevronRight, ChevronDown, Users, Clock, CheckCircle2, TrendingUp, Download,
-  Factory, Phone, ArrowRight, Globe, Info, ShieldCheck, FlaskConical,
-  Boxes, Droplets, ShoppingCart, Flame, History, User, Lock, Eye, EyeOff,
-  Activity, ShieldAlert, Calculator, Layers, ArrowDownLeft, Package, Scale, Truck, Building2,
-  SlidersHorizontal, Sliders, ClipboardList, Tag, Sun, Moon, BatteryCharging, Zap, FileSpreadsheet, Sparkles, BookOpen, Menu, X, Database, Warehouse
+  LayoutGrid,
+  Calendar,
+  FileText,
+  Shield,
+  LogOut,
+  Search,
+  Bell,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  Clock,
+  CheckCircle2,
+  Factory,
+  ArrowRight,
+  Info,
+  ShieldCheck,
+  FlaskConical,
+  Boxes,
+  Droplets,
+  ShoppingCart,
+  Flame,
+  History,
+  User,
+  Lock,
+  Eye,
+  EyeOff,
+  Activity,
+  ShieldAlert,
+  Layers,
+  Package,
+  Scale,
+  Truck,
+  Building2,
+  SlidersHorizontal,
+  Sliders,
+  ClipboardList,
+  Tag,
+  Sun,
+  Moon,
+  BatteryCharging,
+  Zap,
+  FileSpreadsheet,
+  Sparkles,
+  BookOpen,
+  Menu,
+  X,
+  Database,
+  Warehouse
 } from 'lucide-react';
 import { PK_ITEMS_FULL } from './data/nygraFullWorkbookData.js';
 import { AddUserModal, BroadcastModal } from './components/Modals.jsx';
@@ -378,7 +420,7 @@ function AppWorkspace() {
     } catch (e) { }
     return 'light';
   });
-  const [autoEcoBattery, setAutoEcoBattery] = React.useState(() => {
+  const [autoEcoBattery] = React.useState(() => {
     try {
       return localStorage.getItem('nygra_erp_auto_eco_battery') !== 'false';
     } catch (e) {
@@ -1157,37 +1199,8 @@ function AppWorkspace() {
     fetchBootstrap();
   };
 
-  const handleCreateTransfer = async (trfPayload) => {
-    const res = await fetch(apiUrl('/api/transfers'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(trfPayload)
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(json.error || 'Transfer failed.');
-    }
-    fetchBootstrap();
-    return json;
-  };
 
-  const handleVerifyTransfer = async (trfId, verifyPayload) => {
-    await fetch(apiUrl(`/api/transfers/${trfId}/verify`), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(verifyPayload)
-    });
-    fetchBootstrap();
-  };
 
-  const handleSubmitReport = async (repPayload) => {
-    await fetch(apiUrl('/api/reports'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(repPayload)
-    });
-    fetchBootstrap();
-  };
 
   const handleAddGodownOp = async (opPayload) => {
     const res = await fetch(apiUrl('/api/godown-ops'), {
@@ -1275,89 +1288,12 @@ function AppWorkspace() {
     return json;
   };
 
-  const handleAddBranchFgItem = async (payload) => {
-    const res = await fetch(apiUrl('/api/branch-fg-items'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(json.error || 'Failed to add branch item.');
-    }
-    fetchBootstrap();
-    return json;
-  };
 
-  const handleUpdateBranchFgItem = async (itemId, payload) => {
-    const res = await fetch(apiUrl(`/api/branch-fg-items/${itemId}`), {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(json.error || 'Failed to update branch item.');
-    }
-    fetchBootstrap();
-    return json;
-  };
 
-  const handleDeleteBranchFgItem = async (itemId) => {
-    await fetch(apiUrl(`/api/branch-fg-items/${itemId}`), {
-      method: 'DELETE'
-    });
-    fetchBootstrap();
-  };
 
-  const handlePostBranchFgTx = async (payload) => {
-    const res = await fetch(apiUrl('/api/branch-fg-tx'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(json.error || 'Branch stock movement rejected.');
-    }
-    fetchBootstrap();
-    return json;
-  };
 
-  const handleCreateSaleLocation = async (payload) => {
-    const res = await fetch(apiUrl('/api/sales-locations'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(json.error || 'Sale order rejected.');
-    }
-    fetchBootstrap();
-    return json;
-  };
 
-  const handleUpdateSaleLocation = async (id, payload) => {
-    const res = await fetch(apiUrl(`/api/sales-locations/${id}`), {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(json.error || 'Sale order update rejected.');
-    }
-    fetchBootstrap();
-    return json;
-  };
 
-  const handleDeleteSaleLocation = async (id) => {
-    await fetch(apiUrl(`/api/sales-locations/${id}`), {
-      method: 'DELETE'
-    });
-    fetchBootstrap();
-  };
 
   if (!authChecked) {
     return (

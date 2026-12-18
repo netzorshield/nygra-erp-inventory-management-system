@@ -18,11 +18,8 @@ import {
   Factory,
   RefreshCw,
   ExternalLink,
-  Check,
   X,
-  Activity,
-  ShieldAlert,
-  Package
+  ShieldAlert
 } from 'lucide-react';
 import { FG_ITEMS_FULL, PK_ITEMS_FULL } from '../data/nygraFullWorkbookData';
 import {
