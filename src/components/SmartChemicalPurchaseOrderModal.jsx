@@ -26,6 +26,7 @@ import {
   Sliders
 } from 'lucide-react';
 import { CHEMICAL_VENDORS } from '../data/nygraGodownRegistersData.js';
+import { DynamicCustomFields, useFormRules, useSystemConfig } from '../context/SystemConfigContext.jsx';
 
 // Pre-configured vendor directories with verified phone numbers & GSTINs
 const VENDOR_DIRECTORY = {
@@ -229,7 +230,8 @@ export function SmartChemicalPurchaseOrderModal({
     coa_required: true,
     special_notes: 'Mandatory Certificate of Analysis (COA) to accompany lorry delivery. Unload only during factory receiving (8:00 AM - 5:00 PM).',
     authorized_by: 'EMIL',
-    authorized_role: 'Chemicals Stock Manager'
+    authorized_role: 'Chemicals Stock Manager',
+    custom_fields: {}
   });
 
   // Load PO Data into state when modal opens
@@ -287,7 +289,8 @@ export function SmartChemicalPurchaseOrderModal({
         coa_required: true,
         special_notes: 'Mandatory Certificate of Analysis (COA) to accompany lorry delivery. Unload only during factory receiving (8:00 AM - 5:00 PM).',
         authorized_by: currentUser?.full_name || 'EMIL',
-        authorized_role: currentUser?.role_title || 'Chemicals Stock Manager'
+        authorized_role: currentUser?.role_title || 'Chemicals Stock Manager',
+        custom_fields: poData?.custom_fields && typeof poData.custom_fields === 'object' ? { ...poData.custom_fields } : {}
       });
 
       // Default to document preview if existing PO, or form if new creation
@@ -798,11 +801,22 @@ _Please acknowledge receipt and confirm loading dispatch date._`;
     }
   };
 
+  // Studio-controlled field rules (Enterprise Configuration Studio → Forms) and the
+  // central Payment Modes list (Studio → Dropdowns) used as Payment Terms suggestions.
+  const poRules = useFormRules('chemicalPurchaseOrder');
+  const { getDropdownOptions } = useSystemConfig();
+  const paymentTermOptions = getDropdownOptions('paymentModes');
+
   // Submit & Save PO to ERP backend
   const handleSubmitForm = async (e) => {
     if (e && e.preventDefault) {
       e.preventDefault();
       e.stopPropagation();
+    }
+    const ruleError = poRules.validate(form, form.custom_fields || {});
+    if (ruleError) {
+      setSubmitError(ruleError);
+      return;
     }
     setIsSubmitting(true);
     try {
@@ -842,7 +856,15 @@ _Please acknowledge receipt and confirm loading dispatch date._`;
         by_user: form.authorized_by,
         by_role: form.authorized_role,
         financials: financialTotals,
-        letterhead: letterhead
+        letterhead: letterhead,
+        // Persisted server-side with the PO (godown_ops.custom_fields_json): the standard
+        // commercial terms plus any Studio-defined custom fields.
+        custom_fields: {
+          ...poRules.withCustomDefaults(form.custom_fields || {}),
+          payment_terms: String(form.payment_terms || '').slice(0, 500),
+          delivery_location: String(form.delivery_location || '').slice(0, 500),
+          special_notes: String(form.special_notes || '').slice(0, 500)
+        }
       };
 
       setSubmitError('');
@@ -1237,7 +1259,7 @@ _Please acknowledge receipt and confirm loading dispatch date._`;
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Approved Vendor *
+                      {poRules.label('vendor', 'Approved Vendor')} *
                     </label>
                     <select
                       value={form.vendor}
@@ -1365,17 +1387,28 @@ _Please acknowledge receipt and confirm loading dispatch date._`;
                     </select>
                   </div>
 
+                  {!poRules.isHidden('payment_terms') && (
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Payment Terms
+                      {poRules.label('payment_terms', 'Payment Terms')}{poRules.isRequired('payment_terms') ? ' *' : ''}
                     </label>
                     <input
                       type="text"
+                      data-field="payment_terms"
+                      list="po-payment-terms-options"
                       value={form.payment_terms}
+                      required={poRules.isRequired('payment_terms')}
+                      readOnly={poRules.isReadOnly('payment_terms')}
                       onChange={(e) => setForm({ ...form, payment_terms: e.target.value })}
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 read-only:bg-slate-100"
                     />
+                    <datalist id="po-payment-terms-options">
+                      {paymentTermOptions.map((opt) => (
+                        <option key={opt.id || opt.label} value={opt.label} />
+                      ))}
+                    </datalist>
                   </div>
+                  )}
                 </div>
 
                 {/* Calculation Summary Bar */}
@@ -1424,31 +1457,47 @@ _Please acknowledge receipt and confirm loading dispatch date._`;
                     />
                   </div>
 
+                  {!poRules.isHidden('delivery_location') && (
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Receiving Godown Hub
+                      {poRules.label('delivery_location', 'Receiving Godown Hub')}{poRules.isRequired('delivery_location') ? ' *' : ''}
                     </label>
                     <input
                       type="text"
+                      data-field="delivery_location"
                       value={form.delivery_location}
+                      required={poRules.isRequired('delivery_location')}
+                      readOnly={poRules.isReadOnly('delivery_location')}
                       onChange={(e) => setForm({ ...form, delivery_location: e.target.value })}
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 read-only:bg-slate-100"
                     />
                   </div>
+                  )}
                 </div>
 
+                {!poRules.isHidden('special_notes') && (
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Special QC Conditions &amp; Mandatory Instructions
+                    {poRules.label('special_notes', 'Special QC Conditions & Mandatory Instructions')}{poRules.isRequired('special_notes') ? ' *' : ''}
                   </label>
                   <textarea
                     rows={2}
+                    data-field="special_notes"
                     value={form.special_notes}
+                    required={poRules.isRequired('special_notes')}
+                    readOnly={poRules.isReadOnly('special_notes')}
                     onChange={(e) => setForm({ ...form, special_notes: e.target.value })}
-                    className="w-full rounded-xl border border-slate-300 bg-white p-3 text-xs text-slate-800"
+                    className="w-full rounded-xl border border-slate-300 bg-white p-3 text-xs text-slate-800 read-only:bg-slate-100"
                   />
                 </div>
+                )}
               </div>
+
+              <DynamicCustomFields
+                formKey="chemicalPurchaseOrder"
+                values={form.custom_fields || {}}
+                onChange={(next) => setForm((prev) => ({ ...prev, custom_fields: next }))}
+              />
 
               {submitError && (
                 <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">

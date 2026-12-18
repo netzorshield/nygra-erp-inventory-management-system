@@ -506,6 +506,7 @@ export default function EnterpriseConfigurationStudioView({
           onChangeControlledConfig={updateSystemDraft}
           onOpenRoleCanvas={() => setActiveContext('role_canvas')}
           onPublishUnified={(summary) => handlePublishUnified(summary)}
+          roleStore={store}
           unifiedSaving={publishingUnified}
         />
       ) : activeContext === 'role_canvas' ? (

@@ -34,6 +34,7 @@ import {
   normKey
 } from '../utils/erpSmartEngine.js';
 import { apiFetch } from '../utils/apiClient.js';
+import { DynamicCustomFields, useFormRules } from '../context/SystemConfigContext.jsx';
 import { NEGATIVE_STOCK_ERROR } from '../utils/stockValidation.js';
 import { canExportCsv } from '../utils/granularPermissions.js';
 import { downloadCsvChunked } from '../utils/secureExportUtils.js';
@@ -502,6 +503,8 @@ export default function ProductionFormulaAndBatchView({
   const [autoTargetQty, setAutoTargetQty] = useState(500);
   const [autoGrade, setAutoGrade] = useState('Standard Commercial');
 
+  // Field rules and custom fields set in Enterprise Configuration Studio → Dynamic Forms
+  const formulaRules = useFormRules('productionFormula');
   const [formulaDraft, setFormulaDraft] = useState(() =>
     generateSmartFormulaForProduct(
       { name: 'Nygra Plus Matic Liquid 5kg', brand: 'NYGRA', uom: 'psc', cartonPacking: 4 },
@@ -599,7 +602,8 @@ export default function ProductionFormulaAndBatchView({
       target_sp_gravity: existingFormula?.target_sp_gravity || '1.045',
       chemical_ingredients: chemLines,
       packing_materials: packLines,
-      notes: profile.notes || `Loaded directly from Brand & Product Master (${profile.sku_code}).`
+      notes: profile.notes || `Loaded directly from Brand & Product Master (${profile.sku_code}).`,
+      custom_fields: existingFormula?.custom_fields || {}
     });
     showToast(`Loaded "${profile.product_name}" (${profile.sku_code}) directly from Brand & Product Master!`);
   };
@@ -768,9 +772,15 @@ export default function ProductionFormulaAndBatchView({
       showToast('Please provide both a Formula Title and Target Finished Product.', 'error');
       return;
     }
+    const ruleError = formulaRules.validate(formulaDraft, formulaDraft.custom_fields || {});
+    if (ruleError) {
+      showToast(ruleError, 'error');
+      return;
+    }
     setBusyAction('save-formula');
     const payload = {
       ...formulaDraft,
+      custom_fields: formulaRules.withCustomDefaults(formulaDraft.custom_fields || {}),
       creation_mode: builderMode,
       created_by: `${activeRole?.user || 'Production'} (${activeRole?.role || 'ERP'})`
     };
@@ -825,7 +835,8 @@ export default function ProductionFormulaAndBatchView({
       target_sp_gravity: f.target_sp_gravity || '1.045',
       chemical_ingredients: f.chemical_ingredients || [],
       packing_materials: f.packing_materials || [],
-      notes: f.notes || ''
+      notes: f.notes || '',
+      custom_fields: f.custom_fields || {}
     });
     setActiveSubTab('builder');
     showToast(`Loaded ${f.bom_code} into Formula Editor.`);
@@ -1403,17 +1414,22 @@ export default function ProductionFormulaAndBatchView({
 
             {/* Formula Header Metadata Editor */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-5">
+              {!formulaRules.isHidden('bom_code') && (
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 uppercase">BOM Formula Code</label>
+                <label className="block text-[11px] font-bold text-slate-500 uppercase">
+                  {formulaRules.label('bom_code', 'BOM Formula Code')}{formulaRules.isRequired('bom_code') ? ' *' : ''}
+                </label>
                 <input
                   type="text"
+                  readOnly={formulaRules.isReadOnly('bom_code')}
                   value={formulaDraft.bom_code}
                   onChange={(e) => setFormulaDraft({ ...formulaDraft, bom_code: e.target.value })}
-                  className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800"
+                  className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 read-only:bg-slate-100"
                 />
               </div>
+              )}
               <div className="sm:col-span-2">
-                <label className="block text-[11px] font-bold text-slate-500 uppercase">Formula Title</label>
+                <label className="block text-[11px] font-bold text-slate-500 uppercase">{formulaRules.label('formula_name', 'Formula Title')} *</label>
                 <input
                   type="text"
                   value={formulaDraft.formula_name}
@@ -1422,7 +1438,7 @@ export default function ProductionFormulaAndBatchView({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 uppercase">Target Finished Product</label>
+                <label className="block text-[11px] font-bold text-slate-500 uppercase">{formulaRules.label('product_name', 'Target Finished Product')} *</label>
                 <input
                   type="text"
                   value={formulaDraft.product_name}
@@ -1467,9 +1483,13 @@ export default function ProductionFormulaAndBatchView({
                   />
                 </div>
               </div>
+              {!formulaRules.isHidden('reactor_type') && (
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 uppercase">Designated Reactor / Mixer</label>
+                <label className="block text-[11px] font-bold text-slate-500 uppercase">
+                  {formulaRules.label('reactor_type', 'Designated Reactor / Mixer')}{formulaRules.isRequired('reactor_type') ? ' *' : ''}
+                </label>
                 <select
+                  disabled={formulaRules.isReadOnly('reactor_type')}
                   value={formulaDraft.reactor_type}
                   onChange={(e) => setFormulaDraft({ ...formulaDraft, reactor_type: e.target.value })}
                   className="mt-1 w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs text-slate-800 bg-white"
@@ -1481,25 +1501,44 @@ export default function ProductionFormulaAndBatchView({
                   ))}
                 </select>
               </div>
+              )}
+              {!(formulaRules.isHidden('target_ph') && formulaRules.isHidden('target_viscosity')) && (
               <div>
                 <label className="block text-[11px] font-bold text-slate-500 uppercase">Lab QC Spec (pH &amp; Visc)</label>
                 <div className="flex gap-2 mt-1">
+                  {!formulaRules.isHidden('target_ph') && (
                   <input
                     type="text"
+                    readOnly={formulaRules.isReadOnly('target_ph')}
                     value={formulaDraft.target_ph}
                     onChange={(e) => setFormulaDraft({ ...formulaDraft, target_ph: e.target.value })}
-                    className="w-1/2 px-2.5 py-2 rounded-xl border border-slate-200 text-xs text-slate-800"
-                    placeholder="pH Range"
+                    className="flex-1 min-w-0 px-2.5 py-2 rounded-xl border border-slate-200 text-xs text-slate-800 read-only:bg-slate-100"
+                    placeholder={`${formulaRules.label('target_ph', 'pH Range')}${formulaRules.isRequired('target_ph') ? ' *' : ''}`}
+                    title={formulaRules.label('target_ph', 'pH Range')}
                   />
+                  )}
+                  {!formulaRules.isHidden('target_viscosity') && (
                   <input
                     type="text"
+                    readOnly={formulaRules.isReadOnly('target_viscosity')}
                     value={formulaDraft.target_viscosity}
                     onChange={(e) => setFormulaDraft({ ...formulaDraft, target_viscosity: e.target.value })}
-                    className="w-1/2 px-2.5 py-2 rounded-xl border border-slate-200 text-xs text-slate-800"
-                    placeholder="Viscosity"
+                    className="flex-1 min-w-0 px-2.5 py-2 rounded-xl border border-slate-200 text-xs text-slate-800 read-only:bg-slate-100"
+                    placeholder={`${formulaRules.label('target_viscosity', 'Viscosity')}${formulaRules.isRequired('target_viscosity') ? ' *' : ''}`}
+                    title={formulaRules.label('target_viscosity', 'Viscosity')}
                   />
+                  )}
                 </div>
               </div>
+              )}
+            </div>
+
+            <div className="mt-4">
+              <DynamicCustomFields
+                formKey="productionFormula"
+                values={formulaDraft.custom_fields || {}}
+                onChange={(cf) => setFormulaDraft((prev) => ({ ...prev, custom_fields: cf }))}
+              />
             </div>
           </div>
 

@@ -551,7 +551,8 @@ function generateDefaultUsername(fullName, existingUsernames = new Set()) {
 
 function sanitizeUser(u) {
   if (!u) return u;
-  const { password_hash, ...safe } = u;
+  const { password_hash, custom_fields_json, ...safe } = u;
+  if (custom_fields_json !== undefined) safe.custom_fields = parseCustomFieldsJson(custom_fields_json);
   return safe;
 }
 
@@ -5185,7 +5186,10 @@ app.get('/api/bootstrap', (req, res) => {
   const reports = db.prepare('SELECT * FROM daily_reports ORDER BY report_date DESC').all();
   const schedules = db.prepare('SELECT * FROM schedule_events ORDER BY event_date ASC').all();
   const notifications = db.prepare('SELECT * FROM notifications ORDER BY id DESC').all();
-  const godownOps = db.prepare('SELECT * FROM godown_ops ORDER BY ts ASC').all();
+  const godownOps = db.prepare('SELECT * FROM godown_ops ORDER BY ts ASC').all().map((op) => {
+    const { custom_fields_json, ...rest } = op;
+    return custom_fields_json && custom_fields_json !== '{}' ? { ...rest, custom_fields: parseCustomFieldsJson(custom_fields_json) } : rest;
+  });
   const branchFgItems = db.prepare('SELECT * FROM branch_fg_inventory ORDER BY branch_name ASC, brand ASC, product_name ASC').all();
   const branchFgTx = db.prepare('SELECT * FROM branch_fg_tx ORDER BY ts DESC').all();
   const salesLocationOrders = db.prepare('SELECT * FROM sales_location_orders ORDER BY sale_date DESC, ts DESC').all();
@@ -5217,7 +5221,8 @@ app.get('/api/bootstrap', (req, res) => {
     return {
       ...f,
       chemical_ingredients_json: JSON.stringify(normChem),
-      packing_materials_json: JSON.stringify(normPack)
+      packing_materials_json: JSON.stringify(normPack),
+      custom_fields: parseCustomFieldsJson(f.custom_fields_json)
     };
   });
   const productionBatchesV2 = db.prepare('SELECT * FROM production_batches_v2 ORDER BY ts DESC').all();
@@ -8622,6 +8627,29 @@ function syncFormulaToProductMaster(formulaRow, chemArr, packArr, actorName = 'P
 }
 
 // Create Production Formula (Auto-Generated or Manual Entry) + Bidirectional Sync to Brand & Product Master
+// Custom field values as a small flat object: safe keys, scalar values, bounded size.
+// Returns the JSON string to store; anything that is not a plain object stores '{}'.
+function sanitizeCustomFieldsJson(value, fallbackJson = '{}') {
+  if (value === undefined) return fallbackJson;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return '{}';
+  const out = {};
+  for (const [key, raw] of Object.entries(value).slice(0, 60)) {
+    if (!/^[A-Za-z0-9_]{1,60}$/.test(key)) continue;
+    if (typeof raw === 'boolean' || (typeof raw === 'number' && Number.isFinite(raw))) out[key] = raw;
+    else if (typeof raw === 'string') out[key] = raw.slice(0, 500);
+  }
+  return JSON.stringify(out);
+}
+
+function parseCustomFieldsJson(json) {
+  try {
+    const parsed = JSON.parse(json || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 app.post('/api/production-formulas', (req, res) => {
   try {
     const f = req.body || {};
@@ -8654,8 +8682,8 @@ app.post('/api/production-formulas', (req, res) => {
           base_batch_qty, output_uom, creation_mode, formulation_grade,
           reactor_type, mixing_time_mins, target_ph, target_viscosity, target_sp_gravity,
           chemical_ingredients_json, packing_materials_json,
-          est_chem_cost, est_pack_cost, unit_mfg_cost, notes, created_by, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          est_chem_cost, est_pack_cost, unit_mfg_cost, notes, created_by, updated_at, custom_fields_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         id,
         bom_code,
@@ -8679,7 +8707,8 @@ app.post('/api/production-formulas', (req, res) => {
         unitCost,
         f.notes || 'Standard NYGRA production formula with linked Chemical & Packing RM BOM.',
         actor,
-        today
+        today,
+        sanitizeCustomFieldsJson(f.custom_fields)
       );
 
       const createdRow = db.prepare('SELECT * FROM production_formulas WHERE id = ?').get(id);
@@ -8740,7 +8769,8 @@ app.put('/api/production-formulas/:id', (req, res) => {
             base_batch_qty = ?, output_uom = ?, creation_mode = ?, formulation_grade = ?,
             reactor_type = ?, mixing_time_mins = ?, target_ph = ?, target_viscosity = ?, target_sp_gravity = ?,
             chemical_ingredients_json = ?, packing_materials_json = ?,
-            est_chem_cost = ?, est_pack_cost = ?, unit_mfg_cost = ?, notes = ?, updated_at = ?
+            est_chem_cost = ?, est_pack_cost = ?, unit_mfg_cost = ?, notes = ?, updated_at = ?,
+            custom_fields_json = ?
         WHERE id = ?
       `).run(
         f.bom_code ?? existing.bom_code,
@@ -8764,6 +8794,7 @@ app.put('/api/production-formulas/:id', (req, res) => {
         unitCost,
         f.notes ?? existing.notes,
         today,
+        sanitizeCustomFieldsJson(f.custom_fields, existing.custom_fields_json || '{}'),
         id
       );
 
@@ -9819,8 +9850,8 @@ app.post('/api/godown-ops', (req, res) => {
       }
 
       const insertOp = db.prepare(`
-        INSERT INTO godown_ops (id, k, m, d, i, o, n, p, r, production_batch_no, packing_no, no, v, mat, q, pr, eta, st, c, t, s, notes, by_role, by_user, ts)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO godown_ops (id, k, m, d, i, o, n, p, r, production_batch_no, packing_no, no, v, mat, q, pr, eta, st, c, t, s, notes, by_role, by_user, ts, custom_fields_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
       const opNotes = String(op.notes ?? op.description ?? '').trim();
@@ -9850,7 +9881,9 @@ app.post('/api/godown-ops', (req, res) => {
         opNotes,
         op.by_role || 'Main Godown Manager',
         op.by_user || 'Suresh Babu',
-        ts
+        ts,
+        // PO details (payment terms, delivery, notes) and Studio custom fields
+        opKind === 'po' || opKind === 'pkpo' ? sanitizeCustomFieldsJson(op.custom_fields) : '{}'
       );
 
       // Atomic PO Receipt -> Stock Credit for both Chemical (post) and Packing (pkpost) POs
@@ -11245,8 +11278,8 @@ app.post('/api/users', (req, res) => {
       INSERT INTO users (
         id, full_name, phone, country_code, place, language, dob, marital_status, spouse_name, children_count,
         address, secular_edu, other_edu, role_category, role_title, unit_id, unit_name, reports_to_role,
-        independence_badge, bank_account_name, bank_account_no, bank_ifsc, bank_name, is_special_coordinator, special_program, profile_photo, id_type, id_number, id_document_url, is_active, username, password_hash
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+        independence_badge, bank_account_name, bank_account_no, bank_ifsc, bank_name, is_special_coordinator, special_program, profile_photo, id_type, id_number, id_document_url, is_active, username, password_hash, custom_fields_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
     `).run(
       id,
       fullName,
@@ -11278,7 +11311,8 @@ app.post('/api/users', (req, res) => {
       idCheck.normalizedNumber || null,
       u.id_document_url || null,
       username,
-      passwordHash
+      passwordHash,
+      sanitizeCustomFieldsJson(u.custom_fields)
     );
     const newRoleL = String(u.role_title || '').toLowerCase();
     const newCatL = String(u.role_category || '').toLowerCase();
@@ -11396,7 +11430,7 @@ app.put('/api/users/:id', (req, res) => {
       SET full_name = ?, phone = ?, place = ?, role_title = ?, role_category = ?,
           unit_id = ?, unit_name = ?, secular_edu = ?, other_edu = ?, bank_name = ?, bank_account_no = ?,
           bank_ifsc = ?, id_type = ?, id_number = ?, id_document_url = ?, profile_photo = ?, username = ?, password_hash = ?,
-          threshold_scope = ?, can_edit_thresholds = ?
+          threshold_scope = ?, can_edit_thresholds = ?, custom_fields_json = ?
       WHERE id = ?
     `).run(
       u.full_name ?? existing.full_name,
@@ -11419,6 +11453,7 @@ app.put('/api/users/:id', (req, res) => {
       nextPasswordHash,
       nextThresholdScope,
       nextCanEditThresholds,
+      sanitizeCustomFieldsJson(u.custom_fields, existing.custom_fields_json || '{}'),
       id
     );
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -13111,6 +13146,15 @@ try {
   db.exec(`ALTER TABLE product_master_profiles ADD COLUMN custom_fields_json TEXT DEFAULT '{}'`);
 } catch (e) {
   // Column already exists
+}
+// Studio custom fields (Enterprise Configuration Studio → Dynamic Forms) for the other
+// three configurable forms: production formulas, chemical purchase orders, staff accounts.
+for (const table of ['production_formulas', 'godown_ops', 'users']) {
+  try {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN custom_fields_json TEXT DEFAULT '{}'`);
+  } catch {
+    // Column already exists
+  }
 }
 
 function parseProductMasterRow(row) {

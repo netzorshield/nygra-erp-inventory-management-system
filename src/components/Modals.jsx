@@ -20,6 +20,7 @@ import {
   serializeStoredIdType,
   validateIdProof
 } from '../utils/idProofUtils.js';
+import { DynamicCustomFields, useFormRules } from '../context/SystemConfigContext.jsx';
 
 const createInitialAddUserForm = () => ({
   full_name: '',
@@ -52,7 +53,8 @@ const createInitialAddUserForm = () => ({
   bank_account_name: '',
   bank_account_no: '',
   bank_ifsc: '',
-  bank_name: ''
+  bank_name: '',
+  custom_fields: {}
 });
 
 export function AddUserModal({ isOpen, onClose, units, subGodowns = [], onSave }) {
@@ -63,6 +65,8 @@ export function AddUserModal({ isOpen, onClose, units, subGodowns = [], onSave }
   const idDocInputRef = React.useRef(null);
   const idNumberInputRef = React.useRef(null);
   const [form, setForm] = React.useState(createInitialAddUserForm);
+  // Studio-controlled rules (Enterprise Configuration Studio → Forms → Staff & User Onboarding).
+  const userRules = useFormRules('userOnboarding');
 
   if (!isOpen) return null;
 
@@ -141,8 +145,15 @@ export function AddUserModal({ isOpen, onClose, units, subGodowns = [], onSave }
       setTab('Basic Info');
       return;
     }
+    const ruleError = userRules.validate(form, form.custom_fields || {});
+    if (ruleError) {
+      setFormError(ruleError);
+      setTab(userRules.isRequired('id_number') && !String(form.id_number || '').trim() ? 'Basic Info' : 'Documents & Bank');
+      return;
+    }
     const payload = {
       ...form,
+      custom_fields: userRules.withCustomDefaults(form.custom_fields || {}),
       id_type: serializeStoredIdType(form.id_type, form.id_other_label),
       id_number: idValidation.normalizedNumber
     };
@@ -225,7 +236,7 @@ export function AddUserModal({ isOpen, onClose, units, subGodowns = [], onSave }
                 </h4>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">{userRules.label('full_name', 'Full Name')}</label>
                     <input
                       type="text"
                       required
@@ -248,7 +259,7 @@ export function AddUserModal({ isOpen, onClose, units, subGodowns = [], onSave }
 
                 <div className="mt-3">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Phone Number <span className="text-rose-500">*</span>
+                    {userRules.label('phone', 'Phone Number')} <span className="text-rose-500">*</span>
                   </label>
                   <div className="flex gap-2">
                     <select
@@ -331,11 +342,11 @@ export function AddUserModal({ isOpen, onClose, units, subGodowns = [], onSave }
               </div>
 
               {/* GOVERNMENT ID CARD VERIFICATION (Dropdown -> Dynamic ID Number) */}
-              <div className="rounded-2xl border border-slate-200/90 bg-slate-50/70 p-4 space-y-3">
+              <div className={`rounded-2xl border border-slate-200/90 bg-slate-50/70 p-4 space-y-3 ${userRules.isHidden('id_number') ? 'hidden' : ''}`}>
                 <div className="flex items-center justify-between gap-2">
                   <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
                     <CreditCard className="w-3.5 h-3.5 text-[#0F3460]" />
-                    <span>Government ID Card</span>
+                    <span>Government ID Card{userRules.isRequired('id_number') ? ' *' : ''}</span>
                   </h4>
                   {hasIdSelection && (
                     <button
@@ -767,7 +778,7 @@ export function AddUserModal({ isOpen, onClose, units, subGodowns = [], onSave }
           {tab === 'Documents & Bank' && (
             <div className="space-y-4">
               {/* Synced Government ID Document Copy Section */}
-              <div className="rounded-2xl border border-slate-200/90 bg-slate-50/70 p-4 space-y-3">
+              <div className={`rounded-2xl border border-slate-200/90 bg-slate-50/70 p-4 space-y-3 ${userRules.isHidden('id_number') ? 'hidden' : ''}`}>
                 <div className="flex items-center justify-between gap-2">
                   <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
                     <CreditCard className="w-3.5 h-3.5 text-[#0F3460]" />
@@ -900,16 +911,21 @@ export function AddUserModal({ isOpen, onClose, units, subGodowns = [], onSave }
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
+                {!userRules.isHidden('bank_account_no') && (
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Account Number</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {userRules.label('bank_account_no', 'Account Number')}{userRules.isRequired('bank_account_no') ? ' *' : ''}
+                  </label>
                   <input
                     type="text"
+                    data-field="bank_account_no"
                     placeholder="e.g. 409120088192"
                     value={form.bank_account_no}
                     onChange={(e) => setForm({ ...form, bank_account_no: e.target.value })}
                     className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2 text-sm"
                   />
                 </div>
+                )}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">IFSC Code</label>
                   <input
@@ -931,6 +947,12 @@ export function AddUserModal({ isOpen, onClose, units, subGodowns = [], onSave }
                   className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2 text-sm"
                 />
               </div>
+
+              <DynamicCustomFields
+                formKey="userOnboarding"
+                values={form.custom_fields || {}}
+                onChange={(next) => setForm((prev) => ({ ...prev, custom_fields: next }))}
+              />
             </div>
           )}
 

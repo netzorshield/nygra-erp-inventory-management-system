@@ -38,7 +38,7 @@ import {
 } from '../utils/erpSmartEngine.js';
 import { apiFetch, apiUrl } from '../utils/apiClient.js';
 import { NEGATIVE_STOCK_ERROR } from '../utils/stockValidation.js';
-import { DynamicCustomFields } from '../context/SystemConfigContext.jsx';
+import { DynamicCustomFields, useFormRules } from '../context/SystemConfigContext.jsx';
 
 const PRODUCT_FAMILIES = [
   'Disinfectant Phenyle',
@@ -466,9 +466,17 @@ export default function BrandAndProductMasterView({
     setEditorModal((p) => ({ ...p, packing_bom: suggested }));
   };
 
+  // Field rules and custom fields set in Enterprise Configuration Studio → Dynamic Forms
+  const productRules = useFormRules('productMaster');
+
   const handleSaveMasterProfile = async (e) => {
     e.preventDefault();
     if (!editorModal.product_name.trim()) return;
+    const ruleError = productRules.validate(editorModal, editorModal.custom_fields || {});
+    if (ruleError) {
+      showNotice('err', ruleError);
+      return;
+    }
     setSaving(true);
     try {
       const url = editorModal.isEdit ? `/api/product-master/${editorModal.id}` : '/api/product-master';
@@ -500,7 +508,7 @@ export default function BrandAndProductMasterView({
           unit_mrp: Number(editorModal.unit_mrp || 180),
           status: editorModal.status,
           notes: editorModal.notes,
-          custom_fields: editorModal.custom_fields || {},
+          custom_fields: productRules.withCustomDefaults(editorModal.custom_fields || {}),
           ...(editorModal.isEdit && editorModal.updated_at ? { expected_updated_at: editorModal.updated_at } : {}),
           actor_id: currentUser?.id || '',
           actor_name: currentUser?.full_name || 'Super Admin',
@@ -1456,7 +1464,7 @@ export default function BrandAndProductMasterView({
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
                     <div className="sm:col-span-7">
                       <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        Finished Product Variant Name *
+                        {productRules.label('product_name', 'Finished Product Variant Name')} *
                       </label>
                       <input
                         type="text"
@@ -1467,21 +1475,27 @@ export default function BrandAndProductMasterView({
                         className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900"
                       />
                     </div>
+                    {!productRules.isHidden('sku_code') && (
                     <div className="sm:col-span-5">
                       <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        Master SKU Code (Auto if blank)
+                        {productRules.label('sku_code', 'Master SKU Code')}
+                        {productRules.isRequired('sku_code') ? ' *' : ' (Auto if blank)'}
                       </label>
                       <input
                         type="text"
+                        required={productRules.isRequired('sku_code')}
+                        readOnly={productRules.isReadOnly('sku_code')}
                         value={editorModal.sku_code}
                         onChange={(e) => setEditorModal((p) => ({ ...p, sku_code: e.target.value.toUpperCase() }))}
                         placeholder="e.g. NYG-PHEN-1L-01"
-                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-mono font-bold text-slate-900"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-mono font-bold text-slate-900 read-only:bg-slate-100"
                       />
                     </div>
+                    )}
                     <div className="sm:col-span-4">
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Brand *</label>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">{productRules.label('brand_code', 'Brand')} *</label>
                       <select
+                        disabled={productRules.isReadOnly('brand_code') && editorModal.isEdit}
                         value={editorModal.brand_code}
                         onChange={(e) => setEditorModal((p) => ({ ...p, brand_code: e.target.value }))}
                         className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900"
@@ -1494,8 +1508,9 @@ export default function BrandAndProductMasterView({
                       </select>
                     </div>
                     <div className="sm:col-span-5">
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Product Family *</label>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">{productRules.label('product_family', 'Product Family')} *</label>
                       <select
+                        disabled={productRules.isReadOnly('product_family') && editorModal.isEdit}
                         value={editorModal.product_family}
                         onChange={(e) => setEditorModal((p) => ({ ...p, product_family: e.target.value }))}
                         className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900"
@@ -1560,31 +1575,43 @@ export default function BrandAndProductMasterView({
                         className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono font-black"
                       />
                     </div>
+                    {!productRules.isHidden('unit_mrp') && (
                     <div>
-                      <label className="block text-[10px] font-bold text-slate-600 mb-0.5">Unit MRP (₹)</label>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                        {productRules.label('unit_mrp', 'Unit MRP (₹)')}{productRules.isRequired('unit_mrp') ? ' *' : ''}
+                      </label>
                       <input
                         type="number"
-                        min="0"
+                        min={productRules.isRequired('unit_mrp') ? '1' : '0'}
                         step="1"
+                        required={productRules.isRequired('unit_mrp')}
+                        readOnly={productRules.isReadOnly('unit_mrp')}
                         value={editorModal.unit_mrp}
                         onChange={(e) => setEditorModal((p) => ({ ...p, unit_mrp: Number(e.target.value || 0) }))}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono font-black"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono font-black read-only:bg-slate-100"
                       />
                     </div>
+                    )}
+                    {!productRules.isHidden('standard_batch_size') && (
                     <div>
-                      <label className="block text-[10px] font-bold text-blue-800 mb-0.5">Std Batch Size *</label>
+                      <label className="block text-[10px] font-bold text-blue-800 mb-0.5">
+                        {productRules.label('standard_batch_size', 'Std Batch Size')}{productRules.isRequired('standard_batch_size') ? ' *' : ''}
+                      </label>
                       <input
                         type="number"
                         min="10"
                         step="100"
+                        required={productRules.isRequired('standard_batch_size')}
+                        readOnly={productRules.isReadOnly('standard_batch_size')}
                         value={editorModal.standard_batch_size}
                         onChange={(e) => {
                           const v = Math.max(10, Number(e.target.value || 1000));
                           setEditorModal((p) => ({ ...p, standard_batch_size: v, simBatchVol: v }));
                         }}
-                        className="w-full rounded-lg border border-blue-300 bg-white px-2.5 py-1.5 text-xs font-mono font-black text-[#1D4ED8]"
+                        className="w-full rounded-lg border border-blue-300 bg-white px-2.5 py-1.5 text-xs font-mono font-black text-[#1D4ED8] read-only:bg-slate-100"
                       />
                     </div>
+                    )}
                     <div>
                       <label className="block text-[10px] font-bold text-slate-600 mb-0.5">Min / Max Batch</label>
                       <div className="flex items-center gap-1">
@@ -1602,17 +1629,23 @@ export default function BrandAndProductMasterView({
                         />
                       </div>
                     </div>
+                    {!productRules.isHidden('damage_buffer_pct') && (
                     <div>
-                      <label className="block text-[10px] font-bold text-rose-700 mb-0.5">Damage Buffer %</label>
+                      <label className="block text-[10px] font-bold text-rose-700 mb-0.5">
+                        {productRules.label('damage_buffer_pct', 'Damage Buffer %')}{productRules.isRequired('damage_buffer_pct') ? ' *' : ''}
+                      </label>
                       <input
                         type="number"
                         step="0.5"
                         min="0"
+                        required={productRules.isRequired('damage_buffer_pct')}
+                        readOnly={productRules.isReadOnly('damage_buffer_pct')}
                         value={editorModal.damage_buffer_pct}
                         onChange={(e) => setEditorModal((p) => ({ ...p, damage_buffer_pct: Number(e.target.value || 0) }))}
-                        className="w-full rounded-lg border border-rose-300 bg-white px-2.5 py-1.5 text-xs font-mono font-black text-rose-700"
+                        className="w-full rounded-lg border border-rose-300 bg-white px-2.5 py-1.5 text-xs font-mono font-black text-rose-700 read-only:bg-slate-100"
                       />
                     </div>
+                    )}
                     <div>
                       <label className="block text-[10px] font-bold text-amber-800 mb-0.5">Sample Diff %</label>
                       <input
@@ -1907,6 +1940,24 @@ export default function BrandAndProductMasterView({
                     ))}
                   </div>
                 </div>
+
+                {!productRules.isHidden('notes') && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      {productRules.label('notes', 'Formulation & Pack Notes')}{productRules.isRequired('notes') ? ' *' : ''}
+                    </label>
+                    <textarea
+                      rows={2}
+                      data-field="notes"
+                      required={productRules.isRequired('notes')}
+                      readOnly={productRules.isReadOnly('notes')}
+                      value={editorModal.notes || ''}
+                      onChange={(e) => setEditorModal((p) => ({ ...p, notes: e.target.value }))}
+                      placeholder="Formulation, filling or pack notes..."
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 read-only:bg-slate-100"
+                    />
+                  </div>
+                )}
 
                 {/* 5. No-Code Dynamic Custom Fields (JSON-Driven Schema Extension from System Customizer) */}
                 <DynamicCustomFields

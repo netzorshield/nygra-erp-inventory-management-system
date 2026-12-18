@@ -940,7 +940,8 @@ export function PurchaseManagerWorkspaceView({
             eta: poPayload.eta || poPayload.expected_date || new Date(Date.now() + 4 * 86400000).toISOString().slice(0, 10),
             st: poPayload.st || poPayload.status || 'Ordered',
             by_user: currentUser?.full_name || 'Nikhil Menon',
-            by_role: currentUser?.role_title || 'Purchase Manager'
+            by_role: currentUser?.role_title || 'Purchase Manager',
+            custom_fields: poPayload.custom_fields || {}
           });
           setChemPoModal((p) => ({ ...p, open: false }));
           notify(`Created Chemical PO ${poNumber}.`);
