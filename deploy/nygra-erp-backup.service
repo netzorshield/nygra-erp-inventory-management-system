@@ -1,0 +1,18 @@
+[Unit]
+Description=NYGRA ERP database backup (consistent, online, verified)
+Documentation=file:/opt/nygra-erp/deploy/DEPLOY-ORACLE.md
+
+[Service]
+Type=oneshot
+User=nygra
+Group=nygra
+EnvironmentFile=-/etc/nygra-erp/nygra-erp.env
+ExecStart=/opt/nygra-erp/deploy/backup.sh
+# Backups must never slow down a godown clerk saving a voucher.
+Nice=10
+IOSchedulingClass=idle
+SyslogIdentifier=nygra-backup
+ProtectSystem=strict
+ReadWritePaths=/var/backups/nygra-erp /var/lib/nygra-erp
+PrivateTmp=true
+NoNewPrivileges=true

@@ -1,0 +1,82 @@
+# =============================================================================
+# NYGRA ERP — Caddy reverse proxy with automatic HTTPS
+#
+# WHY CADDY RATHER THAN NGINX + CERTBOT
+# -------------------------------------
+# Caddy obtains and renews a free Let's Encrypt certificate by itself, with no cron
+# job and no renewal to forget. On a 1 GB Always Free VM that is one less moving part.
+# HTTP is redirected to HTTPS automatically.
+#
+# SETUP
+#   1. Replace erp.example.com with your own domain, pointed (A record) at the VM's
+#      public IP. A domain is needed for a trusted certificate — see the note at the
+#      bottom for running without one.
+#   2. sudo cp deploy/Caddyfile /etc/caddy/Caddyfile
+#   3. sudo systemctl reload caddy
+# =============================================================================
+
+erp.example.com {
+	# The ERP itself. Caddy terminates TLS and forwards plain HTTP on the loopback,
+	# so the Node process never needs the certificate or port 443.
+	reverse_proxy 127.0.0.1:3001 {
+		# Live-sync (Server-Sent Events) streams stay open for hours and must not be
+		# buffered or timed out. flush_interval -1 disables response buffering, which
+		# is what makes an event reach the other computers the moment it is sent
+		# rather than when a buffer happens to fill.
+		flush_interval -1
+
+		# Hand the app the real client IP and scheme. The ERP uses these for login
+		# rate limiting, audit rows and the Secure cookie flag; set TRUST_PROXY=1 in
+		# the environment file so Express believes them.
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Real-IP {remote_host}
+
+		# A read timeout would cut an idle SSE stream. The app sends its own heartbeat
+		# every 25 seconds, so a dead connection is still detected quickly.
+		transport http {
+			read_timeout 0
+			write_timeout 0
+		}
+	}
+
+	# Let Caddy compress HTML/JS/CSS. The front-end bundle is ~3 MB raw and ~720 KB
+	# compressed, so this is the single biggest saving on a metered connection — and
+	# it keeps each computer's page load well inside Always Free egress.
+	encode zstd gzip
+
+	header {
+		# HSTS: once a browser has seen HTTPS here, never let it fall back.
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	log {
+		output file /var/log/caddy/nygra-erp.log {
+			roll_size 10MiB
+			roll_keep 5
+		}
+	}
+}
+
+# -----------------------------------------------------------------------------
+# NO DOMAIN YET?
+# Replace the block above with the one below to serve over plain HTTP on the IP.
+# Use it only to check the VM works — sign-in cookies are not Secure over HTTP and
+# passwords would cross the internet in the clear, so do not run the ERP this way.
+#
+# :80 {
+# 	reverse_proxy 127.0.0.1:3001 {
+# 		flush_interval -1
+# 		header_up X-Forwarded-For {remote_host}
+# 	}
+# 	encode zstd gzip
+# }
+#
+# A free option for a real certificate without buying a domain: point a free
+# DuckDNS / No-IP hostname at the VM's IP and use that hostname in place of
+# erp.example.com. Let's Encrypt issues for those normally.
+# -----------------------------------------------------------------------------

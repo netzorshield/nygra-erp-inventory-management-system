@@ -1,0 +1,14 @@
+[Unit]
+Description=NYGRA ERP keep-alive (prevents Oracle Always Free idle reclamation)
+Documentation=file:/opt/nygra-erp/deploy/DEPLOY-ORACLE.md
+
+[Service]
+Type=oneshot
+User=nygra
+Group=nygra
+EnvironmentFile=-/etc/nygra-erp/nygra-erp.env
+ExecStart=/opt/nygra-erp/deploy/keepalive.sh
+# Lowest priority: real ERP requests always win over the keep-alive burn.
+Nice=19
+IOSchedulingClass=idle
+SyslogIdentifier=nygra-keepalive

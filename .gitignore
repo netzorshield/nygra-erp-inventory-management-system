@@ -1,0 +1,62 @@
+# =============================================================================
+# NYGRA ERP — Git Ignore Policy (Secrets, Databases, Builds & Logs)
+# =============================================================================
+
+# ---- Secrets & Environment Files ---------------------------------------------
+.env
+.env.*
+!.env.example
+*.env
+deploy/nygra-erp.env
+secrets/
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# ---- Databases, Backups, Archives & Uploads ----------------------------------
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite.gz
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+backups/
+nygra-erp-backups/
+archives/
+uploads/
+public/uploads/
+
+# ---- Local Security Audits & Tool State --------------------------------------
+audit/
+.dj/
+
+# ---- Build Output & Dependencies ---------------------------------------------
+node_modules/
+dist/
+dist-ssr/
+build/
+.next/
+*.local
+
+# ---- Logs & Scratch ----------------------------------------------------------
+*.log
+npm-debug.log*
+logs/
+coverage/
+.cache/
+tmp/
+
+# ---- Editor / OS -------------------------------------------------------------
+.DS_Store
+Thumbs.db
+.idea/
+*.swp

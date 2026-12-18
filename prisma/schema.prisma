@@ -1,0 +1,296 @@
+
+// Prisma Schema for NYGRA ERP — Packaging Module & Dynamic Batch BOM Calculator
+// Compatible with SQLite (nygra_erp.sqlite) & PostgreSQL Enterprise Deployments
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:../nygra_erp.sqlite"
+}
+
+/// Master 174-SKU Packing Materials Register (U-GODOWN-PACK)
+model PackagingMaterialSku {
+  id               String   @id @default(cuid())
+  skuName          String   @unique @map("sku_name")
+  category         String   // 'Bottles' | 'Caps' | 'Outer Boxes' | 'Pouches & Sacks' | 'Sleeves' | 'Stickers'
+  brandLine        String   @map("brand_line") // 'NYGRA' | 'PERINNA' | 'SHILAH' | 'OMOS' | 'RUBIZ / EEZY' | 'COMMON / MULTI-BRAND'
+  uom              String   // 'NOS' | 'KGS'
+  openingStock     Float    @default(0) @map("opening_stock")
+  receivedQty      Float    @default(0) @map("received_qty")
+  issuedQty        Float    @default(0) @map("issued_qty")
+  closingStock     Float    @default(0) @map("closing_stock")
+  criticalLimit    Float    @default(0) @map("critical_limit")
+  reorderLimit     Float    @default(150) @map("reorder_limit")
+  sheetWeightGrams Float?   @map("sheet_weight_grams") // Recorded weight of a single complete sticker sheet in grams (e.g., 14.80g)
+  stickersPerSheet Int?     @map("stickers_per_sheet") // Exact usable stickers on one sheet (e.g., 4, 6, or 8)
+  unitWeightGrams  Float?   @map("unit_weight_grams")  // Auto-calculated from sheetWeightGrams / stickersPerSheet or manually editable (4 decimal places)
+  tareWeightGrams  Float    @default(0.0) @map("tare_weight_grams") // Optional core/liner/bin tare weight in grams
+  reconcileNote    String?  @map("reconcile_note")
+  structuredBrand  String?  @map("structured_brand") // 'PERINNA' | 'NYGRA' | 'OMOS' | 'RUBIZ' | 'SPOTEX'
+  productType      String?  @map("product_type")     // 'Phenyle' | 'Dishwash' | 'Matic' | 'Toilet Cleaner'
+  packVolume       String?  @map("pack_volume")      // '1 Ltr' | '500 mL' | '5 L'
+  variantName      String?  @map("variant_name")     // 'Jasmine' | 'Rose' | 'Lemon Grass' | 'Lavender' | 'Lemon'
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  unitWeight         PackingUnitWeight?
+  bomComponents      PackagingBomComponent[]
+  daybookEntries     PackingDaybookMovement[]
+  stickerVariant     StickerVariant?
+  stickerOrderItems  StickerBatchOrderItem[]
+
+  @@map("packaging_material_skus")
+}
+
+/// Editable Unit Weight Master Registry for Scale-Based Packaging Dispensing (Caps, Sleeves, Stickers, Pouches)
+model PackingUnitWeight {
+  skuName           String   @id @map("sku_name")
+  category          String   // 'Caps' | 'Sleeves' | 'Stickers' | 'Pouches & Sacks' | 'Bottles' | 'Outer Boxes'
+  sheetWeightGrams  Float?   @map("sheet_weight_grams") // Nullable — full sticker sheet weight in grams (e.g., 14.80)
+  stickersPerSheet  Int?     @map("stickers_per_sheet") // Nullable — usable stickers per sheet (e.g., 4, 6, 8)
+  unitWeightGrams   Float    @default(0) @map("unit_weight_grams") // Auto-derived or manually editable up to 4 decimal places
+  tareWeightGrams   Float    @default(0.0) @map("tare_weight_grams") // Default 0.0 — optional core/liner/bin tare weight
+  sampleCount       Int      @default(1) @map("sample_count")
+  sampleTotalGrams  Float    @default(0) @map("sample_total_grams")
+  calibrationMethod String   @default("Manual Entry") @map("calibration_method")
+  notes             String   @default("")
+  updatedBy         String   @default("Suresh Babu") @map("updated_by")
+  updatedAt         String   @default("") @map("updated_at")
+
+  materialSku       PackagingMaterialSku @relation(fields: [skuName], references: [skuName])
+
+  @@map("packing_unit_weights")
+}
+
+/// Master Packaging BOM Kit Definition linking Finished Product SKUs & Pack Sizes to Packaging Ratios
+model PackagingBomKit {
+  id                   String   @id
+  productName          String   @map("product_name")
+  brand                String   // 'NYGRA' | 'PERINNA' | 'SHILAH' | 'OMOS' | 'RUBIZ / EEZY'
+  productFamily        String   @map("product_family")
+  packSizeValue        Float    @map("pack_size_value") // e.g., 0.5, 1.0, 2.5, 4.0, 5.0
+  packSizeUnit         String   @map("pack_size_unit")  // 'L' | 'KG'
+  densityKgPerL        Float    @default(1.0) @map("density_kg_per_l")
+  unitsPerMasterCarton Int      @default(12) @map("units_per_master_carton")
+  labelRatioPerUnit    Int      @default(2) @map("label_ratio_per_unit") // 1 (Single) or 2 (Front & Back)
+  defaultBufferPercent Float    @default(2.0) @map("default_buffer_percent")
+  isComboSKU           Boolean  @default(false) @map("is_combo_sku") // Combo-Only Shrink Sleeve policy flag
+  comboBundleSize      Int      @default(2) @map("combo_bundle_size") // e.g., 2 bottles per combo sleeve (BOGO / Twin Pack)
+  comboSleeveSkuName   String?  @map("combo_sleeve_sku_name") // Linked Shrink Sleeve SKU used ONLY when isComboSKU = true
+  closureSystem        String   @default("INTEGRATED_LID") @map("closure_system") // 'PHENYL_DUAL_CAP' | 'DISHWASH_PULL_PUSH' | 'INTEGRATED_LID' | 'POUCH_HEAT_SEAL'
+  isActive             Boolean  @default(true) @map("is_active")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  components           PackagingBomComponent[]
+  batchIssuances       BatchPackagingIssuance[]
+
+  @@map("packaging_bom_kits")
+}
+
+/// Individual Packaging Component Ratio within a BOM Kit
+model PackagingBomComponent {
+  id                String   @id @default(cuid())
+  kitId             String   @map("kit_id")
+  componentCategory String   @map("component_category") // 'PRIMARY_CONTAINER' | 'CLOSURE_CAP' | 'CLOSURE_INNER_CAP' | 'LABEL_STICKER' | 'SHRINK_SLEEVE' | 'OUTER_CARTON'
+  roleLabel         String   @map("role_label")
+  materialSkuName   String   @map("material_sku_name")
+  ratioPerPackUnit  Float    @map("ratio_per_pack_unit")
+  uom               String   // 'NOS' | 'KGS'
+  applyWastageBuffer Boolean @default(true) @map("apply_wastage_buffer")
+  isDiscreteUnit    Boolean  @default(true) @map("is_discrete_unit")
+
+  kit               PackagingBomKit      @relation(fields: [kitId], references: [id], onDelete: Cascade)
+  materialSku       PackagingMaterialSku @relation(fields: [materialSkuName], references: [skuName])
+
+  @@map("packaging_bom_components")
+}
+
+/// Atomic Batch-to-Packaging Line Issuance Transaction Header
+model BatchPackagingIssuance {
+  id                   String   @id
+  batchRefId           String   @map("batch_ref_id")
+  kitId                String   @map("kit_id")
+  brand                String
+  productName          String   @map("product_name")
+  batchInputQty        Float    @map("batch_input_qty")
+  batchInputUnit       String   @map("batch_input_unit") // 'L' | 'KG'
+  effectiveVolumeL     Float    @map("effective_volume_l")
+  effectiveWeightKg    Float    @map("effective_weight_kg")
+  targetPackSize       Float    @map("target_pack_size")
+  packSizeUnit         String   @map("pack_size_unit")
+  wastageBufferPercent Float    @map("wastage_buffer_percent")
+  totalPrimaryUnits    Int      @map("total_primary_units")
+  totalMasterCartons   Int      @map("total_master_cartons")
+  isComboBatch         Boolean  @default(false) @map("is_combo_batch") // Controls Shrink Sleeve inclusion
+  comboBundleSize      Int?     @map("combo_bundle_size")
+  comboSetsCount       Int      @default(0) @map("combo_sets_count")
+  productionLine       String   @map("production_line")
+  adminOverrideUsed    Boolean  @default(false) @map("admin_override_used")
+  adminOverrideReason  String?  @map("admin_override_reason")
+  issuedByUserId       String   @map("issued_by_user_id")
+  issuedByUserName     String   @map("issued_by_user_name")
+  issuedByRole         String   @map("issued_by_role")
+  issuedAt             DateTime @default(now()) @map("issued_at")
+
+  kit                  PackagingBomKit          @relation(fields: [kitId], references: [id])
+  movements            PackingDaybookMovement[]
+
+  @@map("batch_packaging_issuances")
+}
+
+/// Chronological Packing Godown Daybook Ledger Movement (+In / -Out)
+model PackingDaybookMovement {
+  id               String   @id
+  movementDate     String   @map("d")
+  materialSkuName  String   @map("i")
+  inwardQty        Float    @default(0) @map("n")
+  outwardQty       Float    @default(0) @map("o")
+  partyOrLine      String   @map("p")
+  referenceNo      String   @map("r")
+  batchIssuanceId  String?  @map("batch_issuance_id")
+  byRole           String   @map("by_role")
+  byUser           String   @map("by_user")
+  timestampMs      BigInt   @map("ts")
+
+  materialSku      PackagingMaterialSku    @relation(fields: [materialSkuName], references: [skuName])
+  batchIssuance    BatchPackagingIssuance? @relation(fields: [batchIssuanceId], references: [id])
+
+  @@map("godown_ops")
+}
+
+/// Structured Phenyle Sticker Variant Master for Brand-Based Single & Combo Batch Selection
+model StickerVariant {
+  id                   String   @id
+  skuName              String   @unique @map("sku_name")
+  brand                String   // 'PERINNA' | 'NYGRA' | 'OMOS' | 'RUBIZ' | 'SPOTEX'
+  productType          String   @default("Phenyle") @map("product_type")
+  volume               String   @default("1 Ltr")
+  variantName          String   @map("variant_name") // 'Jasmine' | 'Rose' | 'Lemon Grass' | 'Lavender' | 'Lemon'
+  fragranceCode        String   @map("fragrance_code")
+  colorHex             String   @map("color_hex")
+  colorName            String   @map("color_name")
+  displayOrder         Int      @default(0) @map("display_order")
+  stickersPerComboUnit Int      @default(1) @map("stickers_per_combo_unit")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  materialSku          PackagingMaterialSku @relation(fields: [skuName], references: [skuName])
+
+  @@map("sticker_variants")
+}
+
+/// Sticker Order / Batch Dispatch Record (Single Variant vs. Exploded Combo Batch)
+model StickerBatchOrder {
+  id                  String   @id
+  orderNo             String   @unique @map("order_no")
+  brand               String   // 'PERINNA' | 'NYGRA' | 'OMOS' | 'RUBIZ' | 'SPOTEX'
+  productType         String   @default("Phenyle") @map("product_type")
+  volume              String   @default("1 Ltr")
+  selectionMode       String   @map("selection_mode") // 'SINGLE' | 'COMBO'
+  batchRef            String   @map("batch_ref")
+  lineOrParty         String   @map("line_or_party")
+  comboBatchCount     Int?     @map("combo_batch_count")
+  unitsPerVariant     Int?     @map("units_per_variant")
+  totalStickersCount  Int      @map("total_stickers_count")
+  strictStockEnforced Boolean  @default(true) @map("strict_stock_enforced")
+  adminOverride       Boolean  @default(false) @map("admin_override")
+  adminOverrideReason String?  @map("admin_override_reason")
+  status              String   @default("DISPATCHED")
+  notes               String?
+  createdByUser       String   @map("created_by_user")
+  createdByRole       String   @map("created_by_role")
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  items               StickerBatchOrderItem[]
+
+  @@map("sticker_batch_orders")
+}
+
+/// Exploded Child Line Item for Sticker Batch Orders
+model StickerBatchOrderItem {
+  id               String   @id
+  orderId          String   @map("order_id")
+  skuName          String   @map("sku_name")
+  brand            String
+  variantName      String   @map("variant_name")
+  requiredQty      Int      @map("required_qty")
+  stockBefore      Float    @map("stock_before")
+  stockAfter       Float    @map("stock_after")
+  uom              String   @default("NOS")
+  sheetCount       Int?     @map("sheet_count")
+  unitWeightGrams  Float?   @map("unit_weight_grams")
+  targetWeightKg   Float?   @map("target_weight_kg")
+  godownOpId       String?  @map("godown_op_id")
+
+  order            StickerBatchOrder    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  materialSku      PackagingMaterialSku @relation(fields: [skuName], references: [skuName])
+
+  @@map("sticker_batch_order_items")
+}
+
+
+// =============================================================================
+// NO-CODE DYNAMIC CONFIGURATION & WHITE-LABELING ENGINE (SUPER ADMIN STUDIO)
+// =============================================================================
+
+model SystemConfiguration {
+  id                  String   @id @default(cuid())
+  tenantId            String   @unique @default("ORG-NYGRA-MALABAR") @map("tenant_id")
+  version             Int      @default(1)
+  brandingJson        String   @map("branding_json")
+  themeJson           String   @map("theme_json")
+  navigationJson      String   @map("navigation_json")
+  terminologyJson     String   @map("terminology_json")
+  formsJson           String   @map("forms_json")
+  dropdownsJson       String   @map("dropdowns_json")
+  dashboardWidgetsJson String  @map("dashboard_widgets_json")
+  updatedBy           String   @map("updated_by")
+  updatedByRole       String   @map("updated_by_role")
+  changeSummary       String   @default("Initial system configuration") @map("change_summary")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  versions            SystemConfigVersion[]
+  auditLogs           ConfigAuditLog[]
+
+  @@map("system_configurations")
+}
+
+model SystemConfigVersion {
+  id            String              @id @default(cuid())
+  configId      String              @map("config_id")
+  tenantId      String              @map("tenant_id")
+  version       Int
+  snapshotJson  String              @map("snapshot_json")
+  changeSummary String              @map("change_summary")
+  createdBy     String              @map("created_by")
+  createdByRole String              @map("created_by_role")
+  createdAt     DateTime            @default(now()) @map("created_at")
+
+  config        SystemConfiguration @relation(fields: [configId], references: [id], onDelete: Cascade)
+
+  @@map("system_config_versions")
+}
+
+model ConfigAuditLog {
+  id        String              @id @default(cuid())
+  configId  String              @map("config_id")
+  tenantId  String              @map("tenant_id")
+  version   Int
+  section   String
+  action    String
+  summary   String
+  diffJson  String?             @map("diff_json")
+  actorId   String              @map("actor_id")
+  actorName String              @map("actor_name")
+  actorRole String              @map("actor_role")
+  ipAddress String              @default("client") @map("ip_address")
+  createdAt DateTime            @default(now()) @map("created_at")
+
+  config    SystemConfiguration @relation(fields: [configId], references: [id], onDelete: Cascade)
+
+  @@map("config_audit_logs")
+}

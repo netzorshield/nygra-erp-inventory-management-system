@@ -1,0 +1,16 @@
+[Unit]
+Description=Back up the NYGRA ERP database every 6 hours
+Documentation=file:/opt/nygra-erp/deploy/DEPLOY-ORACLE.md
+
+[Timer]
+# Every 6 hours plus once shortly after boot. Six hours bounds the worst-case loss to
+# one shift's data entry; each compressed backup of a database this size is well under
+# a megabyte, so 30 of them cost almost nothing on a 200 GB Always Free allowance.
+OnBootSec=10min
+OnCalendar=00/6:17
+# Spread the start so a backup never begins on the exact minute the keep-alive burns CPU.
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

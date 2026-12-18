@@ -1,0 +1,72 @@
+# =============================================================================
+# NYGRA ERP — systemd unit (Oracle Cloud Always Free VM)
+#
+# SINGLE INSTANCE, ON PURPOSE. The whole ERP lives in one SQLite file and one
+# process owns the write lock. Two copies of this service would each open their own
+# connection to that file and the branches' stock figures would drift apart silently.
+# There is no scaling knob here, and the server itself refuses to start if more than
+# one instance is requested. Do not add a second unit or run it behind a process
+# manager that forks workers (pm2 cluster mode, node --cluster).
+#
+# Install:
+#   sudo cp deploy/nygra-erp.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now nygra-erp
+# =============================================================================
+[Unit]
+Description=NYGRA ERP (Batch Manufacturing, Godowns & Malabar Sales Network)
+Documentation=file:/opt/nygra-erp/deploy/DEPLOY-ORACLE.md
+After=network-online.target
+Wants=network-online.target
+# Never give up restarting: an ERP that stays down after five quick failures is worse
+# than one that keeps trying while somebody investigates. (This directive belongs in
+# [Unit]; systemd ignores it in [Service].)
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=nygra
+Group=nygra
+WorkingDirectory=/opt/nygra-erp
+
+# Secrets live ONLY in this file, never in the repo and never in the database.
+# chmod 600, owned by root; systemd reads it before dropping to the nygra user.
+EnvironmentFile=/etc/nygra-erp/nygra-erp.env
+
+# NodeSource installs node at /usr/bin/node. If yours is elsewhere, change this one line
+# (systemd needs an absolute path here; it does not search PATH).
+ExecStart=/usr/bin/node /opt/nygra-erp/server.js
+
+# The ERP closes live-sync streams and folds the write-ahead log back into the
+# .sqlite file on SIGTERM, so give it room to finish rather than killing it.
+KillSignal=SIGTERM
+TimeoutStopSec=30
+Restart=always
+RestartSec=5
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=nygra-erp
+
+# --- Hardening -------------------------------------------------------------
+# The service needs to write exactly two places: the database directory and backups.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/nygra-erp /var/backups/nygra-erp
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=false
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+# An E2.1.Micro has only 1 GB of RAM. Cap the heap so a runaway request cannot
+# push the whole VM into the OOM killer and take sshd down with it.
+# On a 6 GB or 12 GB Ampere instance, raise this to 1024 or more.
+Environment=NODE_OPTIONS=--max-old-space-size=512
+
+[Install]
+WantedBy=multi-user.target

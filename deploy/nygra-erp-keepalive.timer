@@ -1,0 +1,15 @@
+[Unit]
+Description=Run the NYGRA ERP keep-alive every 10 minutes
+Documentation=file:/opt/nygra-erp/deploy/DEPLOY-ORACLE.md
+
+[Timer]
+# Every 10 minutes, around the clock. Oracle measures over a 7-day window, so the
+# guard has to keep running at nights and weekends when the factory is closed —
+# that is exactly when an unguarded VM would look idle and be reclaimed.
+OnBootSec=5min
+OnUnitActiveSec=10min
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

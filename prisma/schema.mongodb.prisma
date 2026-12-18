@@ -1,0 +1,121 @@
+// =============================================================================
+// Prisma + MongoDB Schema for No-Code Dynamic Configuration & White-Labeling Engine
+// Production multi-tenant / single-tenant MongoDB deployment schema
+// =============================================================================
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+/// Core Singleton / Per-Tenant Dynamic ERP Configuration Document
+model SystemConfiguration {
+  id               String                @id @default(auto()) @map("_id") @db.ObjectId
+  tenantId         String                @unique @default("ORG-NYGRA-MALABAR")
+  version          Int                   @default(1)
+  branding         BrandingConfig
+  theme            ThemeConfig
+  navigation       NavigationItemConfig[]
+  terminology      Json                  // Key-value dictionary: { "Godown": "Warehouse", "Despatch": "Dispatch" }
+  forms            Json                  // Keyed by formId: standard field rules + dynamic custom fields schema
+  dropdowns        Json                  // Centralized dropdown option registries (paymentModes, statusTags, taxSlabs, etc.)
+  dashboardWidgets DashboardWidgetConfig[]
+  updatedBy        String
+  updatedByRole    String
+  changeSummary    String                @default("Initial system configuration")
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+
+  versions         SystemConfigVersion[]
+  auditLogs        ConfigAuditLog[]
+
+  @@map("system_configurations")
+}
+
+type BrandingConfig {
+  appName           String  @default("NYGRA")
+  appTagline        String  @default("Manufacturing & Depots")
+  companyLegalName  String  @default("MALABAR MYLEGACY LLP")
+  monogram          String  @default("NY")
+  logoLightUrl      String?
+  logoDarkUrl       String?
+  faviconUrl        String?
+  loginBannerUrl    String?
+  footerText        String  @default("NYGRA Enterprise Resource Planning • ISO 9001:2015 Verified")
+  supportEmail      String  @default("support@nygra-erp.com")
+  supportPhone      String  @default("+91 85476 23017")
+  invoiceHeaderNote String  @default("GST Tax Invoice • Subject to Kozhikode Jurisdiction")
+}
+
+type ThemeConfig {
+  primaryColor   String @default("#0F3460")
+  secondaryColor String @default("#1D4ED8")
+  accentColor    String @default("#10B981")
+  fontFamily     String @default("Inter")        // 'Inter' | 'Plus Jakarta Sans' | 'Roboto' | 'JetBrains Mono'
+  borderRadius   String @default("1rem")         // '0.5rem' (Sharp) | '0.75rem' (Balanced) | '1rem' (Rounded) | '1.25rem' (Soft)
+  density        String @default("comfortable")  // 'compact' | 'comfortable' | 'spacious'
+}
+
+type NavigationItemConfig {
+  id       String
+  label    String
+  icon     String
+  group    String  @default("CORE")
+  order    Int
+  enabled  Boolean @default(true)
+  roles    String[]
+}
+
+type DashboardWidgetConfig {
+  id          String
+  title       String
+  category    String
+  order       Int
+  enabled     Boolean  @default(true)
+  colSpan     Int      @default(1)
+  visibleRoles String[]
+}
+
+/// Immutable Version Snapshots for 1-Click Rollback ("Restore Previous Version")
+model SystemConfigVersion {
+  id            String              @id @default(auto()) @map("_id") @db.ObjectId
+  configId      String              @db.ObjectId
+  tenantId      String
+  version       Int
+  snapshot      Json                // Full serialized SystemConfiguration state at this version
+  changeSummary String
+  createdBy     String
+  createdByRole String
+  createdAt     DateTime            @default(now())
+
+  config        SystemConfiguration @relation(fields: [configId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, version(sort: Desc)])
+  @@map("system_config_versions")
+}
+
+/// Granular Audit Trail of Every No-Code Configuration Change
+model ConfigAuditLog {
+  id            String              @id @default(auto()) @map("_id") @db.ObjectId
+  configId      String              @db.ObjectId
+  tenantId      String
+  version       Int
+  section       String              // 'BRANDING' | 'THEME' | 'NAVIGATION' | 'TERMINOLOGY' | 'FORMS' | 'DROPDOWNS' | 'DASHBOARD' | 'ROLLBACK'
+  action        String              // 'UPDATE' | 'ROLLBACK' | 'RESET'
+  summary       String
+  diffJson      Json?
+  actorId       String
+  actorName     String
+  actorRole     String
+  ipAddress     String              @default("client")
+  createdAt     DateTime            @default(now())
+
+  config        SystemConfiguration @relation(fields: [configId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("config_audit_logs")
+}

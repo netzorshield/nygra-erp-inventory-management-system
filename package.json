@@ -1,0 +1,34 @@
+{
+  "name": "nygra-erp",
+  "version": "1.0.0",
+  "description": "NYGRA Company Full-Stack ERP System (Batch Manufacturing, Central Godowns & Malabar 4-Branch Sales Network)",
+  "type": "module",
+  "scripts": {
+    "server": "node server.js",
+    "client": "vite --port 5173",
+    "dev": "concurrently \"npm run server\" \"npm run client\"",
+    "build": "vite build",
+    "lint": "eslint src",
+    "start": "node server.js",
+    "test": "node scripts/tests/stock_floor.test.mjs http://127.0.0.1:3904 ./nygra_erp_test.sqlite && node scripts/tests/multi_client_sync.test.mjs http://127.0.0.1:3904 ./nygra_erp_test.sqlite"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.108.7",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "lucide-react": "^1.16.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "xlsx": "^0.18.5",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@vitejs/plugin-react": "^4.4.0",
+    "concurrently": "^9.1.2",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "tailwindcss": "^4.1.0",
+    "vite": "^6.3.0"
+  }
+}
