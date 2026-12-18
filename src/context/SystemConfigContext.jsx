@@ -92,14 +92,27 @@ export function applyThemeAndBrandingToDom(config) {
   if (branding.appName) {
     document.title = `${branding.appName} ERP — ${branding.appTagline || 'Enterprise System'}`;
   }
-  if (branding.faviconUrl) {
-    let link = document.querySelector("link[rel~='icon']");
-    if (!link) {
-      link = document.createElement('link');
-      link.rel = 'icon';
-      document.head.appendChild(link);
+  // index.html ships several icon links (ico + 16/32 px PNGs) and browsers pick the
+  // best size match, so a custom favicon must replace every one of them. The shipped
+  // href is remembered so clearing the custom favicon (reset, rollback, discard)
+  // brings the NYGRA logo back without a reload.
+  const iconLinks = document.querySelectorAll("link[rel~='icon']");
+  iconLinks.forEach((link) => {
+    if (!link.dataset.defaultHref) link.dataset.defaultHref = link.getAttribute('href') || '';
+    if (link.dataset.defaultType === undefined) link.dataset.defaultType = link.getAttribute('type') || '';
+    if (branding.faviconUrl) {
+      link.href = branding.faviconUrl;
+      link.removeAttribute('type');
+    } else if (link.dataset.defaultHref) {
+      link.setAttribute('href', link.dataset.defaultHref);
+      if (link.dataset.defaultType) link.setAttribute('type', link.dataset.defaultType);
     }
+  });
+  if (branding.faviconUrl && iconLinks.length === 0) {
+    const link = document.createElement('link');
+    link.rel = 'icon';
     link.href = branding.faviconUrl;
+    document.head.appendChild(link);
   }
 }
 
