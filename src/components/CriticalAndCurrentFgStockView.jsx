@@ -27,6 +27,7 @@ import {
   GODOWN_LOCATIONS
 } from '../data/fgGodownDataUtils.js';
 import { formatPcsPerBoxBadge } from '../utils/pcsBoxUtils.js';
+import { canPostStock, READ_ONLY_STOCK_MESSAGE } from '../utils/productionPlannerRbac.js';
 
 export default function CriticalAndCurrentFgStockView({
   godownOps = [],
@@ -34,6 +35,7 @@ export default function CriticalAndCurrentFgStockView({
   fgBrands = [],
   stockThresholds = [],
   currentUser = {},
+  userPermissions = [],
   users = [],
   channelCatalog = [],
   onAddGodownOp,
@@ -152,6 +154,10 @@ export default function CriticalAndCurrentFgStockView({
   }, [criticalItems]);
 
   const handleOpenDamageModal = (skuName) => {
+    if (!canPostStock(currentUser, userPermissions, 'fg')) {
+      notify(READ_ONLY_STOCK_MESSAGE);
+      return;
+    }
     const it = fgGodownData.items.find((x) => x.n === skuName) || fgGodownData.items[0];
     const pk = Number(it?.packSize || 12);
     setDmgModal({
@@ -178,6 +184,10 @@ export default function CriticalAndCurrentFgStockView({
   };
 
   const handleOpenMovementModal = (skuName, type = 'in') => {
+    if (!canPostStock(currentUser, userPermissions, 'fg')) {
+      notify(READ_ONLY_STOCK_MESSAGE);
+      return;
+    }
     const it = fgGodownData.items.find((x) => x.n === skuName) || fgGodownData.items[0];
     const pk = Number(it?.packSize || 12);
     setMovementModal({

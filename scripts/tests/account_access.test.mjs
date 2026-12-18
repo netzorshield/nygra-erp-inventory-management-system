@@ -52,7 +52,7 @@ for (const m of ['ch', 'pk', 'fg']) {
 
 // Expected stock-register write access per account
 const ACCESS = {
-  jackson: ['ch', 'pk', 'fg'], // Admin (CEO)
+  jackson: [], // Admin (CEO): view-only on stock registers
   manoj: ['fg'],
   vinod: ['fg'],
   rajesh: ['ch'],

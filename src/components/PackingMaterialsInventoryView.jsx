@@ -45,6 +45,7 @@ import {
   getPhenyleComboStickerByBrand,
   findPhenyleStickerBySku
 } from '../data/phenyleStickerMaster.js';
+import { canPostStock, READ_ONLY_STOCK_MESSAGE } from '../utils/productionPlannerRbac.js';
 
 const fmtNum = (v, dec = 2) => {
   if (v === null || v === undefined || Number.isNaN(Number(v))) return '0';
@@ -1638,6 +1639,7 @@ export function PackingMaterialsInventoryView({
   onBulkSavePackingUnitWeights,
   onDeletePackingUnitWeight,
   currentUser,
+  userPermissions = [],
   activeSubTab: externalSubTab,
   onSubTabChange,
   onAddGodownOp,
@@ -4272,6 +4274,10 @@ export function PackingMaterialsInventoryView({
 
   // Handlers
   const openEntryFor = (itemName, tp = 'in', lockedDirection = false) => {
+    if (!canPostStock(currentUser, userPermissions, 'pk')) {
+      notify(READ_ONLY_STOCK_MESSAGE);
+      return;
+    }
     const item = packData.items.find((x) => x.n === itemName) || packData.items[0];
     const itemMat = item?.n || '28 MM PCO Long Neck Cap';
     const isOut = tp === 'out';

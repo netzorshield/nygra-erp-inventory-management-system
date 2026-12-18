@@ -51,9 +51,7 @@ import {
   canAccessReadOnlyIssuedVouchers,
   canManageExtraMaterialIssue,
   isPlannerSuperAdminOrAdmin,
-  isChemicalCustodianUser,
-  isPackingCustodianUser,
-  isMainGodownFgTeamUser
+  stockRegistersFor
 } from './src/utils/productionPlannerRbac.js';
 import {
   ROLE_LAYOUT_KEYS,
@@ -9633,27 +9631,16 @@ function isStoreInChargeNoVendorAccess(req) {
 const GODOWN_LABELS = { ch: 'Chemicals', pk: 'Packing Materials', fg: 'Main Godown FG' };
 
 function godownWriteModulesFor(user) {
-  const mods = new Set();
-  if (!user || user.is_active === 0) return mods;
-  // Same role definitions the screens use (src/utils/productionPlannerRbac.js)
-  if (isSuperAdminUser(user) || isPlannerSuperAdminOrAdmin(user)) return new Set(['ch', 'pk', 'fg']);
-  if (isChemicalCustodianUser(user)) mods.add('ch');
-  if (isPackingCustodianUser(user)) mods.add('pk');
-  if (isMainGodownFgTeamUser(user)) mods.add('fg');
-
-  // Explicit grants from the Super Admin permission matrix
+  if (!user) return new Set();
+  let records = [];
   try {
-    const row = db.prepare('SELECT override_enabled, permissions_json FROM user_granular_permissions WHERE user_id = ?').get(user.id);
-    if (row?.override_enabled) {
-      const p = JSON.parse(row.permissions_json || '{}');
-      if (p.chemicals?.can_write) mods.add('ch');
-      if (p.packing?.can_write) mods.add('pk');
-      if (p.finished_goods?.can_write) mods.add('fg');
-    }
+    const row = db.prepare('SELECT user_id, override_enabled, permissions_json FROM user_granular_permissions WHERE user_id = ?').get(user.id);
+    if (row) records = [{ user_id: row.user_id, override_enabled: Boolean(row.override_enabled), permissions: JSON.parse(row.permissions_json || '{}') }];
   } catch {
     // malformed matrix row: role defaults apply
   }
-  return mods;
+  // Shared with the godown screens (src/utils/productionPlannerRbac.js)
+  return stockRegistersFor(user, records);
 }
 
 // Returns a 403 message when the signed-in account may not post to / delete from this register

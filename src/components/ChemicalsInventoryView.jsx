@@ -46,7 +46,7 @@ import { RestrictedVendorDirectoryView } from './RestrictedVendorDirectoryView.j
 import { IngredientsReorderView } from './IngredientsReorderView.jsx';
 import { ExtraIssuedMaterialsSection } from './ExtraIssuedMaterialsSection.jsx';
 import { ProductionVoucherInlinePanel } from './IssuedVouchersReadOnlyView.jsx';
-import { canAccessReadOnlyIssuedVouchers } from '../utils/productionPlannerRbac.js';
+import { canAccessReadOnlyIssuedVouchers, canPostStock, READ_ONLY_STOCK_MESSAGE } from '../utils/productionPlannerRbac.js';
 import { getStoreProcurementRestriction, canAccessVendorDirectory, canExportCsv } from '../utils/granularPermissions.js';
 import { downloadCsvChunked } from '../utils/secureExportUtils.js';
 import {
@@ -889,6 +889,10 @@ export function ChemicalsInventoryView({
 
   // Handlers
   const openEntryFor = (itemName, tp = 'in') => {
+    if (!canPostStock(currentUser, userPermissions, 'ch')) {
+      notify(READ_ONLY_STOCK_MESSAGE);
+      return;
+    }
     const mode = tp === 'out' ? 'out' : 'in';
     const item = chemData.items.find((x) => x.n === itemName) || chemData.items[0];
     const itemMat = item?.n || 'SLES Paste 70%';

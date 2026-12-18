@@ -282,3 +282,46 @@ export function getProductionPlannerAccess(user) {
               : 'Restricted'
   };
 }
+
+// -----------------------------------------------------------------------------
+// Stock registers an account may post movements to (in / out / damage / delete).
+// Used by the API (enforcement) and the godown screens (hide entry actions), so both agree.
+//   Super Admin           -> all three registers
+//   Admin (CEO)           -> none: read-only oversight; entries are made by the godown teams
+//   Godown custodians     -> their own register
+//   Permission matrix     -> override_enabled + <section>.can_write adds that register
+// permissionRecords: [{ user_id, override_enabled, permissions }] (bootstrap userPermissions)
+// -----------------------------------------------------------------------------
+function isTopSuperAdmin(user) {
+  const id = String(user?.id || '').trim().toUpperCase();
+  const role = norm(user?.role_title || user?.role);
+  const cat = norm(user?.role_category);
+  return id === 'USR-01' || role.includes('super admin') || role.includes('managing director') || cat.includes('super admin');
+}
+
+export function stockRegistersFor(user, permissionRecords = []) {
+  const mods = new Set();
+  if (!user) return mods;
+  if (isTopSuperAdmin(user)) return new Set(['ch', 'pk', 'fg']);
+  if (user.is_active === 0) return mods;
+  if (!isPlannerSuperAdminOrAdmin(user)) {
+    if (isChemicalCustodianUser(user)) mods.add('ch');
+    if (isPackingCustodianUser(user)) mods.add('pk');
+    if (isMainGodownFgTeamUser(user)) mods.add('fg');
+  }
+  const rec = Array.isArray(permissionRecords) ? permissionRecords.find((p) => p?.user_id === user.id) : null;
+  if (rec?.override_enabled) {
+    const p = rec.permissions || {};
+    if (p.chemicals?.can_write) mods.add('ch');
+    if (p.packing?.can_write) mods.add('pk');
+    if (p.finished_goods?.can_write) mods.add('fg');
+  }
+  return mods;
+}
+
+export function canPostStock(user, permissionRecords, module) {
+  return stockRegistersFor(user, permissionRecords).has(String(module || '').toLowerCase());
+}
+
+export const READ_ONLY_STOCK_MESSAGE =
+  'Your account has view-only access to this stock register. Entries are made by the godown team.';

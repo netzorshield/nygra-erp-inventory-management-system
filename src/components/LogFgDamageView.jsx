@@ -21,6 +21,7 @@ import { HierarchicalFgSkuPicker } from './HierarchicalFgSkuPicker.jsx';
 import { NEGATIVE_STOCK_ERROR, isNegativeStockDeduction } from '../utils/stockValidation.js';
 import { canExportCsv } from '../utils/granularPermissions.js';
 import { downloadCsvChunked } from '../utils/secureExportUtils.js';
+import { canPostStock, READ_ONLY_STOCK_MESSAGE } from '../utils/productionPlannerRbac.js';
 
 export default function LogFgDamageView({
   godownOps = [],
@@ -28,6 +29,7 @@ export default function LogFgDamageView({
   fgBrands = [],
   stockThresholds = [],
   currentUser = {},
+  userPermissions = [],
   channelCatalog = [],
   onAddGodownOp,
   onDeleteGodownOp,
@@ -151,6 +153,10 @@ export default function LogFgDamageView({
   }, [fgGodownData.damages]);
 
   const handleOpenAdvanceDamageModal = (skuName) => {
+    if (!canPostStock(currentUser, userPermissions, 'fg')) {
+      notify(READ_ONLY_STOCK_MESSAGE);
+      return;
+    }
     const it = fgGodownData.items.find((x) => x.n === skuName) || selectedQuickItem || fgGodownData.items[0];
     const pk = Number(it?.packSize || 12);
     setDmgModal({
