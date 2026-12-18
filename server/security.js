@@ -757,6 +757,8 @@ export function createSecurity({ getDb, isSuperAdminUser, sanitizeUser, isProduc
         outcome: 'BLOCKED',
         reason: `Origin rejected on ${req.method} ${req.path}: ${String(req.headers.origin || '').slice(0, 120)}`
       });
+      // Also to stdout, so an origin missing from CORS_ALLOWED_ORIGINS shows up in the host's logs.
+      console.warn(`[security] CSRF_BLOCKED origin=${String(req.headers.origin || '').slice(0, 120)} host=${String(req.headers.host || '').slice(0, 120)} ${req.method} ${req.path}`);
       return res.status(403).json({ success: false, error: 'Cross-site request blocked.', code: 'CSRF_BLOCKED' });
     }
 
