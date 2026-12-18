@@ -198,6 +198,18 @@ export function installErpFetchInterceptor() {
       if (isMutation && !isAuthCall && res.ok && !/\/api\/events\//.test(url)) {
         window.dispatchEvent(new CustomEvent(DATA_MUTATED_EVENT, { detail: { method, url } }));
       }
+      // Someone else saved this record first: pull the latest data so the user can redo the edit on it
+      if (isMutation && res.status === 409) {
+        res
+          .clone()
+          .json()
+          .then((body) => {
+            if (body?.code !== 'STALE_RECORD') return;
+            window.dispatchEvent(new CustomEvent(DATA_MUTATED_EVENT, { detail: { method, url, stale: true } }));
+            emitResync('stale_record');
+          })
+          .catch(() => {});
+      }
       return res;
     };
 

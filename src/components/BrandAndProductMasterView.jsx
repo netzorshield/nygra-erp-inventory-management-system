@@ -355,6 +355,7 @@ export default function BrandAndProductMasterView({
       open: true,
       isEdit: !cloneMode,
       id: cloneMode ? null : profile.id,
+      updated_at: cloneMode ? '' : profile.updated_at || '',
       sku_code: cloneMode ? `${profile.sku_code}-COPY` : profile.sku_code,
       product_name: cloneMode ? `${profile.product_name} (Variant Copy)` : profile.product_name,
       brand_code: profile.brand_code || 'NYGRA',
@@ -500,6 +501,7 @@ export default function BrandAndProductMasterView({
           status: editorModal.status,
           notes: editorModal.notes,
           custom_fields: editorModal.custom_fields || {},
+          ...(editorModal.isEdit && editorModal.updated_at ? { expected_updated_at: editorModal.updated_at } : {}),
           actor_id: currentUser?.id || '',
           actor_name: currentUser?.full_name || 'Super Admin',
           actor_role: currentUser?.role_title || 'Super Admin'

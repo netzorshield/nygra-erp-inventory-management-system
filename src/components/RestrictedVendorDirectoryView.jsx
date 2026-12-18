@@ -90,6 +90,7 @@ export function RestrictedVendorDirectoryView({
         },
         body: {
           vendor: nextName,
+          ...(v.updated_at ? { expected_updated_at: v.updated_at } : {}),
           actor_id: currentUser?.id || '',
           actor_name: currentUser?.full_name || '',
           actor_role: currentUser?.role_title || ''

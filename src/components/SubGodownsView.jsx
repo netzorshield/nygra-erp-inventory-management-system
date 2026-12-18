@@ -599,7 +599,8 @@ export default function SubGodownsView({
             code: godownForm.code.trim().toUpperCase(),
             location: godownForm.location.trim(),
             status: godownForm.status,
-            notes: godownForm.notes.trim()
+            notes: godownForm.notes.trim(),
+            ...(godownModal.godown.updated_at ? { expected_updated_at: godownModal.godown.updated_at } : {})
           }
         });
         setGodownModal(null);
