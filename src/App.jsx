@@ -3253,6 +3253,7 @@ function AppWorkspace() {
 
               {!isSubGodownStaffUser && !isSingleChemModuleUser && !isChemicalOnlyUser && !isPackingOnlyUser && (effectiveActiveNav === 'Main Godown FG' || isFgLedgerNavId(effectiveActiveNav) || effectiveActiveNav === 'Main Godown (Finished Goods)' || effectiveActiveNav === 'Factory & Godowns') && (
                 <FactoryAndGodownView
+                  userPermissions={data.userPermissions || []}
                   isLedgerView={isFgLedgerNavId(effectiveActiveNav)}
                   daybookLedgerOnly={isProductionPlannerAccount}
                   activeSubTab={
@@ -3315,6 +3316,7 @@ function AppWorkspace() {
 
               {!isSingleChemModuleUser && !isChemicalOnlyUser && !isPackingOnlyUser && effectiveActiveNav === 'Critical & Current FG Stock' && (
                 <CriticalAndCurrentFgStockView
+                  userPermissions={data.userPermissions || []}
                   godownOps={data.godownOps || []}
                   fgCatalog={data.fgCatalog || []}
                   fgBrands={data.fgBrands || []}
@@ -3332,6 +3334,7 @@ function AppWorkspace() {
 
               {!isSingleChemModuleUser && !isChemicalOnlyUser && !isPackingOnlyUser && effectiveActiveNav === 'Log FG Damage' && (
                 <LogFgDamageView
+                  userPermissions={data.userPermissions || []}
                   godownOps={data.godownOps || []}
                   fgCatalog={data.fgCatalog || []}
                   fgBrands={data.fgBrands || []}
@@ -3438,6 +3441,7 @@ function AppWorkspace() {
 
               {!isSingleChemModuleUser && !isChemicalOnlyUser && !isMainGodownFgUser && effectiveActiveNav !== 'Hyper Jump' && !effectiveActiveNav.startsWith('pp-') && effectiveActiveNav !== 'pack-monitor' && effectiveActiveNav !== 'pack-vendor-dir' && effectiveActiveNav !== 'pack-reorder' && (effectiveActiveNav === 'Packing Materials' || effectiveActiveNav.startsWith('pack-') || (isPackingOnlyUser && effectiveActiveNav !== 'Profile')) && (
                 <PackingMaterialsInventoryView
+                  userPermissions={data.userPermissions || []}
                   godownOps={data.godownOps || []}
                   grns={data.grns || []}
                   factoryBatches={data.batches || []}

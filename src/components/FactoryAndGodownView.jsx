@@ -54,6 +54,7 @@ import {
   FG_DAMAGES
 } from '../data/nygraGodownRegistersData.js';
 import { FG_ITEMS_FULL } from '../data/nygraFullWorkbookData.js';
+import { canPostStock, READ_ONLY_STOCK_MESSAGE } from '../utils/productionPlannerRbac.js';
 
 const fmtNum = (v, dec = 2) => {
   if (v === null || v === undefined || Number.isNaN(Number(v))) return '0';
@@ -114,6 +115,7 @@ export function FactoryAndGodownView({
   stockThresholds = [],
   onSaveStockThreshold,
   currentUser,
+  userPermissions = [],
   users = [],
   onSwitchRoleUser,
   onAddGodownOp,
@@ -1073,6 +1075,10 @@ export function FactoryAndGodownView({
 
 
   const openEntryFor = (itemName, tp = 'out', defaultParty = '', entrySubtype = '') => {
+    if (!canPostStock(currentUser, userPermissions, 'fg')) {
+      notify(READ_ONLY_STOCK_MESSAGE);
+      return;
+    }
     const firstOutName = channelCatalog.find((c) => c.defaultOp === 'out')?.name || 'DAISION 9757';
     const firstInName =
       entrySubtype === 'inbound_return'
@@ -1367,6 +1373,10 @@ export function FactoryAndGodownView({
   };
 
   const handleOpenDamageModal = (initialSku) => {
+    if (!canPostStock(currentUser, userPermissions, 'fg')) {
+      notify(READ_ONLY_STOCK_MESSAGE);
+      return;
+    }
     const defaultItem = initialSku || fgGodownData.items[0]?.n || 'Nygra Bathroom Cleaner 500mlx2 Combo';
     const itemObj = fgGodownData.items.find((x) => x.n === defaultItem) || fgGodownData.items[0];
     const packSz = Number(itemObj?.packSize || 12);
