@@ -13166,7 +13166,7 @@ app.post('/api/product-master', (req, res) => {
           pack_unit: packUnit,
           standard_batch_size: Math.max(1, Number(b.standard_batch_size || 1000)),
           units_per_carton: b.pcs_per_box !== undefined ? (parseOptionalPcsPerBox(b.pcs_per_box) || 0) : Math.max(0, Number(b.units_per_carton ?? 12)),
-          pcs_per_box: b.pcs_per_box !== undefined ? parseOptionalPcsPerBox(b.pcs_per_box) : (b.units_per_carton !== undefined ? parseOptionalPcsPerBox(b.units_per_carton) : inferDefaultPcsPerBox(productName, finalBrandCode, 'pcs')),
+          pcs_per_box: b.pcs_per_box !== undefined ? parseOptionalPcsPerBox(b.pcs_per_box) : (b.units_per_carton !== undefined ? parseOptionalPcsPerBox(b.units_per_carton) : inferDefaultPcsPerBox(productName, brandCode, 'pcs')),
           unit_mrp: Number(b.unit_mrp || 180),
           status: String(b.status || 'Active'),
           notes: String(b.notes || ''),

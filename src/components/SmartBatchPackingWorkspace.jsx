@@ -688,7 +688,6 @@ export default function SmartBatchPackingWorkspace({
     setVoucherQuery(`${rec.batchNo} · ${rec.voucherNo}`);
     setVoucherDropdownOpen(false);
     setOverrideAuthorized(false);
-    setAllowNegativeOverride(false);
     setOverrideReason('');
     setLastFinalizedTrace(null);
 
@@ -743,7 +742,6 @@ export default function SmartBatchPackingWorkspace({
     setMatchedKitExact(true);
     if (!activeKitId && bomKits[0]?.id) setActiveKitId(bomKits[0].id);
     setOverrideAuthorized(false);
-    setAllowNegativeOverride(false);
     setOverrideReason('');
     setLastFinalizedTrace(null);
   };

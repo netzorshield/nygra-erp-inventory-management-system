@@ -4643,12 +4643,13 @@ export function InterGodownDespatchFormView({
         );
         const quickOutwardStockCheck = validateAggregateDeductions(
           quickDispatchForm.items
-            .filter((l) => l.fgMatch && Number(l.boxes || 0) > 0)
+            .filter((l) => l.skuName && Number(l.boxes || 0) > 0)
             .map((l) => {
-              const sInfo = fgLiveStockMap.get(String(l.fgMatch || '').toLowerCase());
+              // Same exact-name lookup the submit handler uses, so the on-screen guard matches submit validation.
+              const sInfo = mainGodownFgStock.map.get(l.skuName);
               return {
-                key: l.fgMatch,
-                label: l.desc || l.fgMatch,
+                key: l.skuName,
+                label: l.skuName,
                 available: Number(sInfo?.stock || 0),
                 requested: Number(l.boxes || 0) * Number(l.packMultiplier || 1)
               };
