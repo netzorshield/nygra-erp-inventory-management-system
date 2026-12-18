@@ -22275,6 +22275,61 @@ if (IS_PRODUCTION) {
 }
 
 
+// -----------------------------------------------------------------------------
+// Break-glass: reset the Super Admin's password to SEED_SUPERADMIN_PASSWORD.
+//
+// For when the Super Admin can no longer sign in (password forgotten, or the seed value
+// in the host's settings was edited after the database was created, so it no longer
+// matches). Set RESET_SUPERADMIN_PASSWORD=1 and restart: the Super Admin's password
+// becomes the CURRENT SEED_SUPERADMIN_PASSWORD, which the owner reads in the host's
+// dashboard, so the password never has to pass through anyone else.
+//
+// It runs once per seed value: a marker (a hash of the value) is stored, so later
+// restarts with the flag still on do not undo a password the Super Admin has since
+// changed. Set the flag back to 0 afterwards anyway.
+// -----------------------------------------------------------------------------
+try {
+  if (String(process.env.RESET_SUPERADMIN_PASSWORD || '').trim() === '1') {
+    if (!DEFAULT_ERP_PASSWORD) {
+      console.warn('[break-glass] RESET_SUPERADMIN_PASSWORD=1 but SEED_SUPERADMIN_PASSWORD is empty; nothing was changed.');
+    } else {
+      db.exec('CREATE TABLE IF NOT EXISTS ops_markers (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)');
+      const marker = crypto.createHash('sha256').update('superadmin-reset:' + DEFAULT_ERP_PASSWORD).digest('hex');
+      const done = db.prepare("SELECT value FROM ops_markers WHERE key = 'superadmin_password_reset'").get();
+      const sa =
+        db.prepare("SELECT id, username FROM users WHERE id = 'USR-01'").get() ||
+        db.prepare("SELECT id, username FROM users WHERE lower(username) = 'absalomkaliyas'").get();
+      if (!sa) {
+        console.warn('[break-glass] Super Admin account (USR-01) not found; nothing was changed.');
+      } else if (done && done.value === marker) {
+        console.log('[break-glass] Super Admin password was already reset to this seed value; skipped. Set RESET_SUPERADMIN_PASSWORD=0.');
+      } else {
+        db.prepare('UPDATE users SET password_hash = ?, is_active = 1 WHERE id = ?').run(hashPassword(DEFAULT_ERP_PASSWORD), sa.id);
+        sealPassword(db, sa.id, DEFAULT_ERP_PASSWORD, 'BREAK_GLASS');
+        security.revokeUserSessions(sa.id);
+        db.prepare(
+          "INSERT INTO ops_markers (key, value, updated_at) VALUES ('superadmin_password_reset', ?, ?) " +
+            'ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+        ).run(marker, new Date().toISOString());
+        try {
+          writeSystemAuditLog({
+            actionType: 'PASSWORD_RESET_BREAK_GLASS',
+            moduleName: 'User Accounts & Access',
+            recordRef: sa.id,
+            description: `Super Admin "${sa.username || sa.id}" password reset to SEED_SUPERADMIN_PASSWORD via RESET_SUPERADMIN_PASSWORD on server start.`
+          });
+        } catch {}
+        console.warn(
+          `[break-glass] Super Admin "${sa.username || sa.id}" password reset to the current SEED_SUPERADMIN_PASSWORD. ` +
+            'Sign in with it, change it in Admin, then set RESET_SUPERADMIN_PASSWORD=0.'
+        );
+      }
+    }
+  }
+} catch (err) {
+  console.error('[break-glass] Super Admin reset failed:', err?.message || err);
+}
+
 // Accounts still on the shared initial seed password (only checked when SEED_SUPERADMIN_PASSWORD is configured).
 try {
   const weak = DEFAULT_ERP_PASSWORD
