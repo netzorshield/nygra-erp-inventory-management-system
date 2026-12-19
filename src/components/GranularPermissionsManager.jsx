@@ -14,6 +14,7 @@ import {
   ShoppingCart
 } from 'lucide-react';
 import { UserAvatar } from './UserAvatar.jsx';
+import { SA_ROLE_PROTECTED_TOOLTIP } from './SuperAdminRoleLock.jsx';
 import { isSuperAdminUser } from './SystemLogsView.jsx';
 import { apiUrl } from '../utils/apiClient.js';
 import {
@@ -325,7 +326,14 @@ export default function GranularPermissionsManager({
               <span className="text-xs font-extrabold text-slate-900 uppercase tracking-wider">
                 Select User Account ({filteredUsers.length})
               </span>
-              <span className="text-[10px] font-semibold text-slate-500">Excl. Super Admin</span>
+              <span
+                className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500 cursor-help"
+                title={SA_ROLE_PROTECTED_TOOLTIP}
+                data-sa-role-locked
+              >
+                <Lock className="w-3 h-3" aria-hidden="true" />
+                Excl. Super Admin
+              </span>
             </div>
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />

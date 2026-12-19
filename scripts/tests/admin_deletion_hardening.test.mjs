@@ -209,7 +209,7 @@ if (last.id === 'USR-01') {
 }
 const lastTok = await login(last.username, pwOf[last.id]);
 const lastDemote = await call(lastTok, 'PUT', `/api/users/${last.id}`, { role_title: 'Store Assistant', role_category: 'Production Team', current_password: pwOf[last.id] });
-check('the last Super Admin cannot remove their own Super Admin role', lastDemote.status === 409 && lastDemote.json.code === 'LAST_SUPER_ADMIN', JSON.stringify(lastDemote.json));
+check('the last Super Admin cannot remove their own Super Admin role', lastDemote.status === 403 && lastDemote.json.code === 'LAST_SUPER_ADMIN', JSON.stringify(lastDemote.json));
 const lastSelf = await call(lastTok, 'POST', '/api/admin-deletion-requests', { target_admin_id: last.id });
 check('... and cannot be targeted by a deletion request', lastSelf.status === 400 || lastSelf.status === 409);
 

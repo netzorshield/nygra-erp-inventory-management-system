@@ -51,7 +51,8 @@ export const AUDITED_TABLES = [
   'auth_security_audit',
   'app_settings',
   'admin_deletion_requests',
-  'admin_deletion_audit_log'
+  'admin_deletion_audit_log',
+  'super_admin_protection_log'
 ];
 
 // Never copied into the audit trail (secrets) / summarised as length only (large images/signatures)
