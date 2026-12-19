@@ -6,8 +6,10 @@ import { Eye, EyeOff } from 'lucide-react';
 // The rules that keep the field and the icon in step:
 // - `visible` is the single source of truth: the input type, the icon, the tooltip and aria-pressed
 //   are all derived from it in the same render.
-//   Masked   -> type="password", Eye icon,    "Show password" (the action a click performs)
-//   Revealed -> type="text",     EyeOff icon, "Hide password"
+//   Masked   -> type="password", crossed-out eye (EyeOff), tooltip "Show password"
+//   Revealed -> type="text",     open eye (Eye),          tooltip "Hide password"
+//   The ICON shows the current state (open eye = you can see the password); the tooltip and
+//   aria-label name what a click will do.
 // - Browser autofill can put a value in the field without a React change event. It is copied into
 //   state when autofill happens (animationstart hook, see index.css) and again before toggling, so
 //   switching the type never shows or keeps a stale value.
@@ -89,8 +91,9 @@ export default function PasswordInput({
         aria-label={label}
         aria-pressed={visible}
         data-password-toggle
+        data-password-state={visible ? 'visible' : 'hidden'}
       >
-        {visible ? <EyeOff className={iconClassName} aria-hidden="true" /> : <Eye className={iconClassName} aria-hidden="true" />}
+        {visible ? <Eye className={iconClassName} aria-hidden="true" /> : <EyeOff className={iconClassName} aria-hidden="true" />}
       </button>
     </>
   );
