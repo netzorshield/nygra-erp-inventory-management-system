@@ -406,6 +406,7 @@ function AppWorkspace() {
   const [subGodownFocusId, setSubGodownFocusId] = React.useState(null);
   const clearSubGodownFocus = React.useCallback(() => setSubGodownFocusId(null), []);
   const [showNotifPopover, setShowNotifPopover] = React.useState(false);
+  const [pendingSaDeletionCount, setPendingSaDeletionCount] = React.useState(0);
   const [showCommandCenter, setShowCommandCenter] = React.useState(false);
 
   // =========================================================================
@@ -3109,7 +3110,17 @@ function AppWorkspace() {
                 className="relative p-2 rounded-full hover:bg-white dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
               >
                 <Bell className="w-4 h-4" />
-                <span className="w-2 h-2 rounded-full bg-rose-500 absolute top-1.5 right-1.5" />
+                {pendingSaDeletionCount > 0 ? (
+                  <span
+                    className="min-w-4 h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-black leading-4 text-center absolute -top-0.5 -right-0.5"
+                    data-sa-deletion-badge={pendingSaDeletionCount}
+                    title="Super Admin deletion request waiting for your decision"
+                  >
+                    {pendingSaDeletionCount}
+                  </span>
+                ) : (
+                  <span className="w-2 h-2 rounded-full bg-rose-500 absolute top-1.5 right-1.5" />
+                )}
               </button>
 
               {showNotifPopover && (
@@ -3129,6 +3140,21 @@ function AppWorkspace() {
 
                   {/* Live Actionable Operational Radar */}
                   <div className="p-2.5 bg-blue-50/40 border-b border-slate-100 space-y-1.5">
+                    {pendingSaDeletionCount > 0 && (
+                      <button
+                        type="button"
+                        data-sa-deletion-radar
+                        onClick={() => {
+                          setShowNotifPopover(false);
+                          document.querySelector('[data-sa-deletion-center]')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }}
+                        className="w-full text-left px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-[11px] font-black text-rose-800 hover:bg-rose-100 cursor-pointer"
+                      >
+                        {pendingSaDeletionCount === 1
+                          ? 'A request to delete your Super Admin account is waiting for your decision.'
+                          : `${pendingSaDeletionCount} requests to delete your Super Admin account are waiting for your decision.`}
+                      </button>
+                    )}
                     {unconfiguredWeightCount > 0 && !isSingleChemModuleUser && !isMainGodownFgUser && !isChemicalOnlyUser && !isPurchaseManagerUser && !isProductionTeamUser && (
                       <button
                         type="button"
@@ -3226,6 +3252,8 @@ function AppWorkspace() {
           <SuperAdminDeletionRequests
             enabled={isCurrentUserSuperAdmin}
             refreshKey={data}
+            userId={currentUser?.id || ''}
+            onIncomingChange={setPendingSaDeletionCount}
             onAccountDeleted={(message) => {
               handleSignOut();
               setSignedOutNotice(message || 'Your Super Admin account has been deleted. You have been signed out on every device.');

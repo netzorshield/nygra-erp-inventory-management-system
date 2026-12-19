@@ -1,6 +1,6 @@
 import React from 'react';
 import { AlertTriangle, ShieldAlert, X, Clock, UserX, CheckCircle2, XCircle } from 'lucide-react';
-import { apiUrl, subscribeErpEvents } from '../utils/apiClient.js';
+import { apiUrl, subscribeErpEvents, DATA_MUTATED_EVENT, RESYNC_EVENT } from '../utils/apiClient.js';
 
 // Two-step Super Admin deletion: the TARGET sees a banner and must approve (with their
 // password) or reject; the REQUESTER sees the status of what they raised and can withdraw it.
@@ -29,48 +29,115 @@ const readDismissed = () => {
   }
 };
 
+const REQUEST_TIMEOUT_MS = 20000;
+
+// fetch + JSON with a timeout and human messages for network failures. Never throws.
+export async function adminDeletionApi(path, { method = 'GET', body } = {}) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS) : null;
+  try {
+    const res = await fetch(apiUrl(path), {
+      method,
+      cache: 'no-store',
+      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: controller?.signal
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok && !json.error) {
+      json.error =
+        res.status >= 500
+          ? 'The server could not complete this. Nothing was changed; please try again.'
+          : `Request failed (HTTP ${res.status}).`;
+    }
+    return { ok: res.ok, status: res.status, json };
+  } catch (err) {
+    const timedOut = err?.name === 'AbortError';
+    return {
+      ok: false,
+      status: 0,
+      json: {
+        code: timedOut ? 'TIMEOUT' : 'NETWORK',
+        error: timedOut
+          ? 'The server did not answer in time. Check your connection, then reload to see whether the action went through.'
+          : 'Could not reach the server. Check your connection and try again.'
+      }
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function fetchAdminDeletionRequests() {
-  const res = await fetch(apiUrl('/api/admin-deletion-requests'), { cache: 'no-store' });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json.error || 'Failed to load deletion requests.');
+  const { ok, json } = await adminDeletionApi('/api/admin-deletion-requests');
+  if (!ok) throw new Error(json.error || 'Failed to load deletion requests.');
   return json;
 }
 
-export function useAdminDeletionRequests(enabled, refreshKey) {
-  const [state, setState] = React.useState({ incoming: [], outgoing: [], loaded: false });
+// Raise a request (used by the Admin console). Returns { ok, json } and never throws.
+export function sendAdminDeletionRequest(targetAdminId, reason) {
+  return adminDeletionApi('/api/admin-deletion-requests', { method: 'POST', body: { target_admin_id: targetAdminId, reason: reason || '' } });
+}
+
+const EMPTY_STATE = { incoming: [], outgoing: [], loaded: false };
+
+export function useAdminDeletionRequests(enabled, refreshKey, userId = '') {
+  const [state, setState] = React.useState(EMPTY_STATE);
+  const seq = React.useRef(0);
   const load = React.useCallback(async () => {
     if (!enabled) return;
+    const mine = ++seq.current;
     try {
       const json = await fetchAdminDeletionRequests();
+      if (mine !== seq.current) return; // a newer load started: never let an older answer win
       setState({ incoming: json.incoming || [], outgoing: json.outgoing || [], loaded: true });
     } catch {
-      // 403 while in Hyper Jump, or offline: show nothing rather than an error banner.
-      setState((s) => ({ ...s, loaded: true }));
+      // 403 while in Hyper Jump, or offline. Show NOTHING rather than another session's stale list
+      // (whose buttons would only fail).
+      if (mine === seq.current) setState({ ...EMPTY_STATE, loaded: true });
     }
   }, [enabled]);
+  // A different signed-in user (or Hyper Jump) must never see the previous user's requests.
+  React.useEffect(() => {
+    seq.current += 1;
+    setState(EMPTY_STATE);
+  }, [userId, enabled]);
   React.useEffect(() => {
     load();
-  }, [load, refreshKey]);
+  }, [load, refreshKey, userId]);
   React.useEffect(() => {
     if (!enabled) return undefined;
     const t = setInterval(load, 60000);
     // A request decided by the other admin does not change the shared bootstrap data, so
-    // refreshKey alone would miss it: listen to the live stream for deletion/user events.
+    // refreshKey alone would miss it: listen to the live stream for deletion/user events,
+    // to this tab's own successful writes, and to resyncs (reconnect, tab focus).
     let pending = null;
-    const unsubscribe = subscribeErpEvents((evt) => {
-      const path = String(evt?.path || '');
-      if (!evt?.resync && !/\/api\/(admin-deletion-requests|users)\b/.test(path)) return;
+    const soon = () => {
       clearTimeout(pending);
       pending = setTimeout(load, 300);
+    };
+    const unsubscribe = subscribeErpEvents((evt) => {
+      const path = String(evt?.path || '');
+      if (evt?.resync || /\/api\/(admin-deletion-requests|users)\b/.test(path)) soon();
     });
+    const onLocal = (e) => {
+      if (/\/api\/(admin-deletion-requests|users)\b/.test(String(e?.detail?.url || ''))) soon();
+    };
+    window.addEventListener(DATA_MUTATED_EVENT, onLocal);
+    window.addEventListener(RESYNC_EVENT, soon);
     return () => {
       clearInterval(t);
       clearTimeout(pending);
       unsubscribe();
+      window.removeEventListener(DATA_MUTATED_EVENT, onLocal);
+      window.removeEventListener(RESYNC_EVENT, soon);
     };
   }, [enabled, load]);
   return { ...state, reload: load };
 }
+
+// Codes after which the request can no longer be acted on: show why, close the dialog.
+const TERMINAL_CODES = new Set(['TOO_MANY_ATTEMPTS', 'REQUEST_NOT_PENDING', 'REQUEST_EXPIRED', 'REQUESTER_INVALID', 'LAST_SUPER_ADMIN', 'APPROVAL_LOCKED']);
 
 function ReviewModal({ request, onClose, onDone, onAccountDeleted }) {
   const [password, setPassword] = React.useState('');
@@ -78,18 +145,25 @@ function ReviewModal({ request, onClose, onDone, onAccountDeleted }) {
   const [note, setNote] = React.useState('');
   const [busy, setBusy] = React.useState('');
   const [error, setError] = React.useState('');
+  // A ref, not state: two clicks in the same frame both see busy === '' in state.
+  const inFlight = React.useRef(false);
 
-  const post = async (action, body) => {
-    const res = await fetch(apiUrl(`/api/admin-deletion-requests/${encodeURIComponent(request.id)}/${action}`), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    });
-    const json = await res.json().catch(() => ({}));
-    return { ok: res.ok, json };
+  const post = (action, body) =>
+    adminDeletionApi(`/api/admin-deletion-requests/${encodeURIComponent(request.id)}/${action}`, { method: 'POST', body });
+
+  const run = async (kind, fn) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(kind);
+    try {
+      await fn();
+    } finally {
+      inFlight.current = false;
+      setBusy('');
+    }
   };
 
-  const approve = async () => {
+  const approve = () => {
     setError('');
     if (!understood) {
       setError('Tick the box to confirm you understand your account will be deleted.');
@@ -99,37 +173,38 @@ function ReviewModal({ request, onClose, onDone, onAccountDeleted }) {
       setError('Enter your current password to confirm it is you.');
       return;
     }
-    setBusy('approve');
-    try {
+    return run('approve', async () => {
       const { ok, json } = await post('approve', { password });
-      if (!ok) {
-        setPassword('');
-        setError(json.error || 'Approval failed.');
-        if (json.code === 'TOO_MANY_ATTEMPTS' || json.code === 'REQUEST_NOT_PENDING' || json.code === 'REQUEST_EXPIRED' || json.code === 'REQUESTER_INVALID') {
-          onDone?.();
-        }
+      if (ok) {
+        onAccountDeleted?.(json.message || 'Your account has been deleted.');
         return;
       }
-      onAccountDeleted?.(json.message || 'Your account has been deleted.');
-    } finally {
-      setBusy('');
-    }
+      setPassword('');
+      if (TERMINAL_CODES.has(json.code)) {
+        onDone?.(json.error || 'This request can no longer be approved.');
+        onClose();
+        return;
+      }
+      setError(json.error || 'Approval failed.');
+    });
   };
 
-  const reject = async () => {
+  const reject = () => {
     setError('');
-    setBusy('reject');
-    try {
+    return run('reject', async () => {
       const { ok, json } = await post('reject', { note });
-      if (!ok) {
-        setError(json.error || 'Could not reject the request.');
+      if (ok) {
+        onDone?.(json.message || 'Request rejected.');
+        onClose();
         return;
       }
-      onDone?.(json.message || 'Request rejected.');
-      onClose();
-    } finally {
-      setBusy('');
-    }
+      if (TERMINAL_CODES.has(json.code)) {
+        onDone?.(json.error || 'This request is no longer pending.');
+        onClose();
+        return;
+      }
+      setError(json.error || 'Could not reject the request.');
+    });
   };
 
   return (
@@ -224,11 +299,32 @@ function ReviewModal({ request, onClose, onDone, onAccountDeleted }) {
 }
 
 // Banner (target) + status card (requester), shown at the top of every page for Super Admins.
-export default function SuperAdminDeletionRequests({ enabled, refreshKey, onAccountDeleted }) {
-  const { incoming, outgoing, reload } = useAdminDeletionRequests(enabled, refreshKey);
-  const [reviewing, setReviewing] = React.useState(null);
+export default function SuperAdminDeletionRequests({ enabled, refreshKey, userId = '', onAccountDeleted, onIncomingChange }) {
+  const { incoming, outgoing, loaded, reload } = useAdminDeletionRequests(enabled, refreshKey, userId);
+  const [reviewingId, setReviewingId] = React.useState(null);
   const [notice, setNotice] = React.useState('');
   const [dismissed, setDismissed] = React.useState(readDismissed);
+  const [cancelling, setCancelling] = React.useState('');
+
+  // Always show the LIVE copy of the request being reviewed (attempts left, status).
+  const reviewing = reviewingId ? incoming.find((r) => r.id === reviewingId) || null : null;
+
+  // The request disappeared while its dialog was open (withdrawn, expired, decided elsewhere).
+  React.useEffect(() => {
+    if (reviewingId && loaded && !incoming.some((r) => r.id === reviewingId)) {
+      setReviewingId(null);
+      setNotice('That deletion request is no longer pending (it was withdrawn, expired or already decided). Nothing was deleted.');
+    }
+  }, [reviewingId, loaded, incoming]);
+
+  React.useEffect(() => {
+    onIncomingChange?.(enabled ? incoming.length : 0);
+  }, [enabled, incoming.length, onIncomingChange]);
+
+  React.useEffect(() => {
+    setReviewingId(null);
+    setNotice('');
+  }, [userId]);
 
   if (!enabled) return null;
 
@@ -247,14 +343,15 @@ export default function SuperAdminDeletionRequests({ enabled, refreshKey, onAcco
   };
 
   const cancel = async (id) => {
-    const res = await fetch(apiUrl(`/api/admin-deletion-requests/${encodeURIComponent(id)}/cancel`), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{}'
-    });
-    const json = await res.json().catch(() => ({}));
-    setNotice(res.ok ? 'Deletion request withdrawn.' : json.error || 'Could not withdraw the request.');
-    reload();
+    if (cancelling) return;
+    setCancelling(id);
+    try {
+      const { ok, json } = await adminDeletionApi(`/api/admin-deletion-requests/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: {} });
+      setNotice(ok ? 'Deletion request withdrawn.' : json.error || 'Could not withdraw the request.');
+    } finally {
+      setCancelling('');
+      reload();
+    }
   };
 
   if (incoming.length === 0 && visibleOutgoing.length === 0 && !notice) return null;
@@ -276,7 +373,7 @@ export default function SuperAdminDeletionRequests({ enabled, refreshKey, onAcco
           </div>
           <button
             type="button"
-            onClick={() => setReviewing(r)}
+            onClick={() => setReviewingId(r.id)}
             data-action="review-deletion"
             className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer"
           >
@@ -310,8 +407,8 @@ export default function SuperAdminDeletionRequests({ enabled, refreshKey, onAcco
                 </div>
               </div>
               {r.status === 'pending' ? (
-                <button type="button" onClick={() => cancel(r.id)} data-action="cancel-deletion" className="px-3 py-1.5 rounded-lg border border-slate-300 text-[11px] font-bold text-slate-700 hover:bg-slate-50 cursor-pointer">
-                  Withdraw
+                <button type="button" onClick={() => cancel(r.id)} disabled={Boolean(cancelling)} data-action="cancel-deletion" className="px-3 py-1.5 rounded-lg border border-slate-300 text-[11px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer">
+                  {cancelling === r.id ? 'Withdrawing…' : 'Withdraw'}
                 </button>
               ) : (
                 <button type="button" onClick={() => dismiss(r.id)} className="p-1 rounded-lg hover:bg-slate-100 cursor-pointer" aria-label="Dismiss">
@@ -333,7 +430,7 @@ export default function SuperAdminDeletionRequests({ enabled, refreshKey, onAcco
       {reviewing && (
         <ReviewModal
           request={reviewing}
-          onClose={() => setReviewing(null)}
+          onClose={() => setReviewingId(null)}
           onDone={(msg) => {
             if (msg) setNotice(msg);
             reload();

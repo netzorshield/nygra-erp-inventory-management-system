@@ -45,6 +45,7 @@ import { FG_DAYBOOK, FG_DAMAGES, CH_DAYBOOK, PK_DAYBOOK } from '../data/nygraGod
 import { FG_ITEMS_FULL, CH_ITEMS_FULL, PK_ITEMS_FULL } from '../data/nygraFullWorkbookData.js';
 import GranularPermissionsManager from './GranularPermissionsManager.jsx';
 import { canExportCsv } from '../utils/granularPermissions.js';
+import { sendAdminDeletionRequest } from './SuperAdminDeletionRequests.jsx';
 import { downloadCsvChunked, maskSensitiveIdentifier } from '../utils/secureExportUtils.js';
 import {
   GOVERNMENT_ID_TYPES,
@@ -105,6 +106,13 @@ export function AdminConsoleView({
   React.useEffect(() => {
     if (!selectedMemberDetail) return;
     const latest = (users || []).find((u) => u.id === selectedMemberDetail.id);
+    if (!latest && Array.isArray(users) && users.length > 0) {
+      // The member was deleted (e.g. a Super Admin approved their own deletion): never keep
+      // showing a profile whose buttons can only fail.
+      setSelectedMemberDetail(null);
+      setAdminDeletionPanel(null);
+      return;
+    }
     if (latest && latest !== selectedMemberDetail) {
       setSelectedMemberDetail(latest);
     }
@@ -219,6 +227,7 @@ export function AdminConsoleView({
     editMemberForm && isSuperAdminUser(selectedMemberDetail) && editMemberForm.id !== currentUser?.id
   );
   const [adminDeletionPanel, setAdminDeletionPanel] = React.useState(null); // { reason, busy, error }
+  const adminDeletionInFlight = React.useRef(false);
   React.useEffect(() => {
     setAdminDeletionPanel(null);
   }, [selectedMemberDetail?.id]);
@@ -1647,20 +1656,29 @@ export function AdminConsoleView({
                           disabled={adminDeletionPanel.busy}
                           data-action="send-admin-deletion-request"
                           onClick={async () => {
+                            if (adminDeletionInFlight.current) return; // double-click guard
+                            adminDeletionInFlight.current = true;
                             setEditProfileError('');
                             setEditProfileNotice('');
                             setAdminDeletionPanel((p) => ({ ...p, busy: true, error: '' }));
                             try {
-                              const res = await onDeleteUser(selectedMemberDetail.id, adminDeletionPanel.reason.trim());
-                              setEditProfileNotice(
-                                res?.message ||
-                                  `A deletion confirmation request has been sent to ${selectedMemberDetail.full_name}.`
+                              const { ok, json } = await sendAdminDeletionRequest(
+                                selectedMemberDetail.id,
+                                adminDeletionPanel.reason.trim()
                               );
-                              setAdminDeletionPanel(null);
-                            } catch (err) {
-                              setAdminDeletionPanel((p) =>
-                                p ? { ...p, busy: false, error: err?.message || 'Could not send the deletion request.' } : p
-                              );
+                              if (ok) {
+                                setEditProfileNotice(
+                                  json?.message ||
+                                    `A deletion confirmation request has been sent to ${selectedMemberDetail.full_name}.`
+                                );
+                                setAdminDeletionPanel(null);
+                              } else {
+                                setAdminDeletionPanel((p) =>
+                                  p ? { ...p, busy: false, error: json?.error || 'Could not send the deletion request.' } : p
+                                );
+                              }
+                            } finally {
+                              adminDeletionInFlight.current = false;
                             }
                           }}
                           className="px-3.5 py-1.5 rounded-lg bg-[#DC2626] hover:bg-red-700 disabled:opacity-50 text-xs font-black text-white cursor-pointer"
