@@ -47,6 +47,7 @@ import GranularPermissionsManager from './GranularPermissionsManager.jsx';
 import { canExportCsv } from '../utils/granularPermissions.js';
 import { sendAdminDeletionRequest } from './SuperAdminDeletionRequests.jsx';
 import { SuperAdminRoleLockNotice, SA_ROLE_PROTECTED_TOOLTIP } from './SuperAdminRoleLock.jsx';
+import PasswordInput from './PasswordInput.jsx';
 import { downloadCsvChunked, maskSensitiveIdentifier } from '../utils/secureExportUtils.js';
 import {
   GOVERNMENT_ID_TYPES,
@@ -1726,25 +1727,16 @@ export function AdminConsoleView({
                           />
                         )}
                         <div className="relative">
-                          <input
-                            type={showPasswordDraft ? 'text' : 'password'}
-                            autoCapitalize="none"
-                            autoCorrect="off"
-                            spellCheck={false}
+                          <PasswordInput
+                            visible={showPasswordDraft}
+                            onVisibleChange={setShowPasswordDraft}
                             value={newPasswordDraft}
                             onChange={(e) => setNewPasswordDraft(e.target.value)}
                             placeholder="Set a new password"
                             autoComplete="new-password"
-                            className="py-2 pl-3 pr-9 rounded-xl border border-slate-300 bg-white text-[12px] font-medium text-slate-900 w-56 focus:outline-none focus:ring-2 focus:ring-[#0F3460]/30"
+                            inputClassName="py-2 pl-3 pr-9 rounded-xl border border-slate-300 bg-white text-[12px] font-medium text-slate-900 w-56 focus:outline-none focus:ring-2 focus:ring-[#0F3460]/30"
+                            buttonClassName="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
                           />
-                          <button
-                            type="button"
-                            onClick={() => setShowPasswordDraft((v) => !v)}
-                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
-                            aria-label={showPasswordDraft ? 'Hide password' : 'Show password'}
-                          >
-                            {showPasswordDraft ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                          </button>
                         </div>
                         <button
                           type="button"
@@ -2340,28 +2332,20 @@ export function AdminConsoleView({
                       </label>
                       <div className="relative">
                         <Lock className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
-                        <input
-                          type={showNewPwd ? 'text' : 'password'}
-                          autoCapitalize="none"
-                          autoCorrect="off"
-                          spellCheck={false}
+                        <PasswordInput
+                          visible={showNewPwd}
+                          onVisibleChange={setShowNewPwd}
                           placeholder="Min 6 characters"
                           autoComplete="new-password"
                           value={editMemberForm.new_password || ''}
                           onChange={(e) => {
-                            setEditMemberForm({ ...editMemberForm, new_password: e.target.value });
+                            const next = e.target.value;
+                            setEditMemberForm((prev) => ({ ...prev, new_password: next }));
                             if (editProfileError) setEditProfileError('');
                           }}
-                          className="w-full rounded-lg border border-slate-200 bg-white pl-8 pr-8 py-2 text-xs text-slate-800 focus:border-[#0F3460] focus:outline-none"
+                          inputClassName="w-full rounded-lg border border-slate-200 bg-white pl-8 pr-8 py-2 text-xs text-slate-800 focus:border-[#0F3460] focus:outline-none"
+                          buttonClassName="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-700 cursor-pointer"
                         />
-                        <button
-                          type="button"
-                          onClick={() => setShowNewPwd((v) => !v)}
-                          className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-700 cursor-pointer"
-                          title={showNewPwd ? 'Hide password' : 'Show password'}
-                        >
-                          {showNewPwd ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                        </button>
                       </div>
                     </div>
 
@@ -2371,33 +2355,25 @@ export function AdminConsoleView({
                       </label>
                       <div className="relative">
                         <Lock className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
-                        <input
-                          type={showConfirmPwd ? 'text' : 'password'}
-                          autoCapitalize="none"
-                          autoCorrect="off"
-                          spellCheck={false}
+                        <PasswordInput
+                          visible={showConfirmPwd}
+                          onVisibleChange={setShowConfirmPwd}
                           placeholder="Re-enter password"
                           autoComplete="new-password"
                           value={editMemberForm.confirm_password || ''}
                           onChange={(e) => {
-                            setEditMemberForm({ ...editMemberForm, confirm_password: e.target.value });
+                            const next = e.target.value;
+                            setEditMemberForm((prev) => ({ ...prev, confirm_password: next }));
                             if (editProfileError) setEditProfileError('');
                           }}
-                          className={`w-full rounded-lg border bg-white pl-8 pr-8 py-2 text-xs text-slate-800 focus:outline-none ${
+                          inputClassName={`w-full rounded-lg border bg-white pl-8 pr-8 py-2 text-xs text-slate-800 focus:outline-none ${
                             editMemberForm.confirm_password &&
                             editMemberForm.new_password !== editMemberForm.confirm_password
                               ? 'border-rose-400 focus:border-rose-500'
                               : 'border-slate-200 focus:border-[#0F3460]'
                           }`}
+                          buttonClassName="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-700 cursor-pointer"
                         />
-                        <button
-                          type="button"
-                          onClick={() => setShowConfirmPwd((v) => !v)}
-                          className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-700 cursor-pointer"
-                          title={showConfirmPwd ? 'Hide password' : 'Show password'}
-                        >
-                          {showConfirmPwd ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                        </button>
                       </div>
                     </div>
                   </div>

@@ -967,3 +967,22 @@ html.dark.oled-eco .shadow-xl {
     min-width: 0;
   }
 }
+
+/* Password fields: the app draws its own show/hide toggle. Hide the browser's built-in reveal and
+   clear buttons (Microsoft Edge / old IE), which sit in the same corner and toggle visibility on their
+   own, so the two controls could disagree and the toggle looked inverted. */
+input[type='password']::-ms-reveal,
+input[type='password']::-ms-clear {
+  display: none;
+}
+
+/* Lets PasswordInput notice browser autofill: Chromium/WebKit start this (empty) animation when they
+   autofill a field, and the input copies the filled value into React state. */
+@keyframes nygra-autofill-start {
+  from { opacity: 1; }
+  to { opacity: 1; }
+}
+input:-webkit-autofill {
+  animation-name: nygra-autofill-start;
+  animation-duration: 1ms;
+}

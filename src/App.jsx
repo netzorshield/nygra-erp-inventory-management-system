@@ -24,8 +24,6 @@ import {
   History,
   User,
   Lock,
-  Eye,
-  EyeOff,
   Activity,
   ShieldAlert,
   Layers,
@@ -134,6 +132,7 @@ const createEmptyErpData = () => ({
   fgBrands: [], fgChannelOptions: [], packingUnitWeights: [], userPermissions: [], roleDashboardLayouts: {}, productMasterProfiles: [], subGodowns: []
 });
 import { SystemConfigProvider, useSystemConfig } from './context/SystemConfigContext.jsx';
+import PasswordInput from './components/PasswordInput.jsx';
 
 const FG_LEDGER_NAV_TO_SUBTAB = {
   'fg-ledger-fg-ledger': 'ledger',
@@ -1491,30 +1490,22 @@ function AppWorkspace() {
                 </label>
                 <div className="relative">
                   <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5" />
-                  <input
-                    type={showLoginPassword ? 'text' : 'password'}
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
+                  <PasswordInput
+                    id="login-password"
                     name="password"
                     required
-                    autoComplete="new-password"
+                    autoComplete="current-password"
+                    visible={showLoginPassword}
+                    onVisibleChange={setShowLoginPassword}
                     value={loginPassword}
                     onChange={(e) => {
                       setLoginPassword(e.target.value);
                       if (loginError) setLoginError('');
                     }}
                     placeholder="Enter your password"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-10 pr-10 py-2.5 text-xs font-medium text-slate-900 focus:bg-white focus:border-[#0F3460] focus:outline-none transition-colors"
+                    inputClassName="w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-10 pr-10 py-2.5 text-xs font-medium text-slate-900 focus:bg-white focus:border-[#0F3460] focus:outline-none transition-colors"
+                    iconClassName="w-4 h-4"
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowLoginPassword((v) => !v)}
-                    className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-700 cursor-pointer"
-                    title={showLoginPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
                 </div>
               </div>
 
