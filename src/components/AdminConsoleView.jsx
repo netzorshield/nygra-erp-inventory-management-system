@@ -469,87 +469,42 @@ export function AdminConsoleView({
     return ra - rb || String(a.full_name || '').localeCompare(String(b.full_name || ''));
   };
 
-  // Role directory cards: All Members, Super Admin, Admin, Purchase Manager, Godown Managers, Godown In-Charge, Sub-Godown Staff
+  // Every member belongs to exactly ONE role card, checked in this order (most senior first). Before,
+  // each card had its own loose text match, so e.g. an Admin (CEO) whose title or category also
+  // mentioned "in-charge" or "production" showed up under Godown In-Charge / Production Team too.
+  const memberGroupOf = (u) => {
+    const role = String(u?.role_title || '').toLowerCase();
+    const cat = String(u?.role_category || '').toLowerCase();
+    if (isSuperAdminUser(u)) return 'Super Admin';
+    if (cat === 'admin' || role.includes('ceo') || (role.includes('admin') && !role.includes('super'))) return 'Admin';
+    if (isPurchaseMgrRecord(u)) return 'Purchase Manager';
+    if (isSubGodownStaffRecord(u)) return 'Sub-Godown Staff';
+    if (u?.id === 'USR-19' || cat === 'production team' || role.includes('production')) return 'Production Team';
+    if ((cat === 'godown manager' || role.includes('manager')) && !role.includes('director')) return 'Godown Manager';
+    if (cat === 'in-charge' || cat === 'godown in-charge' || role.includes('in-charge')) return 'In-Charge';
+    return 'Other';
+  };
+  const countInGroup = (category) => users.filter((u) => memberGroupOf(u) === category).length;
+
+  // Role directory cards: All Members, Super Admin, Admin, Purchase Manager, Production Team, Godown Managers, Godown In-Charge, Sub-Godown Staff
   const directoryGroups = [
-    {
-      title: 'All Members',
-      category: 'ALL',
-      count: users.length,
-      icon: Users,
-      color: 'bg-blue-50 text-blue-600'
-    },
-    {
-      title: 'Super Admin',
-      category: 'Super Admin',
-      count: users.filter((u) => u.role_category === 'Super Admin' || u.role_title?.toLowerCase().includes('super admin') || u.role_title?.toLowerCase().includes('managing director')).length,
-      icon: Crown,
-      color: 'bg-amber-50 text-amber-600'
-    },
-    {
-      title: 'Admin',
-      category: 'Admin',
-      count: users.filter((u) => u.role_category === 'Admin' || u.role_title?.toLowerCase().includes('ceo') || (u.role_title?.toLowerCase().includes('admin') && !u.role_title?.toLowerCase().includes('super'))).length,
-      icon: Shield,
-      color: 'bg-indigo-50 text-indigo-600'
-    },
-    {
-      title: 'Purchase Manager',
-      category: 'Purchase Manager',
-      count: users.filter((u) => isPurchaseMgrRecord(u)).length,
-      icon: ShoppingCart,
-      color: 'bg-sky-50 text-sky-700'
-    },
-    {
-      title: 'Production Team',
-      category: 'Production Team',
-      count: users.filter((u) => u.id === 'USR-19' || u.role_category === 'Production Team' || u.role_title?.toLowerCase().includes('production planner') || u.role_title?.toLowerCase().includes('production')).length,
-      icon: Package,
-      color: 'bg-blue-50 text-blue-700'
-    },
-    {
-      title: 'Godown Managers',
-      category: 'Godown Manager',
-      count: users.filter((u) => !isPurchaseMgrRecord(u) && !isSubGodownStaffRecord(u) && (u.role_category === 'Godown Manager' || u.role_title?.toLowerCase().includes('manager')) && !u.role_title?.toLowerCase().includes('director')).length,
-      icon: Building2,
-      color: 'bg-purple-50 text-purple-600'
-    },
-    {
-      title: 'Godown In-Charge',
-      category: 'In-Charge',
-      count: users.filter((u) => !isSubGodownStaffRecord(u) && (u.role_category === 'In-Charge' || u.role_category === 'Godown In-Charge' || u.role_title?.toLowerCase().includes('in-charge'))).length,
-      icon: UserCheck,
-      color: 'bg-emerald-50 text-emerald-600'
-    },
-    {
-      title: 'Sub-Godown Staff',
-      category: 'Sub-Godown Staff',
-      count: users.filter((u) => isSubGodownStaffRecord(u)).length,
-      icon: Warehouse,
-      color: 'bg-sky-50 text-sky-700'
-    }
+    { title: 'All Members', category: 'ALL', count: users.length, icon: Users, color: 'bg-blue-50 text-blue-600' },
+    { title: 'Super Admin', category: 'Super Admin', count: countInGroup('Super Admin'), icon: Crown, color: 'bg-amber-50 text-amber-600' },
+    { title: 'Admin', category: 'Admin', count: countInGroup('Admin'), icon: Shield, color: 'bg-indigo-50 text-indigo-600' },
+    { title: 'Purchase Manager', category: 'Purchase Manager', count: countInGroup('Purchase Manager'), icon: ShoppingCart, color: 'bg-sky-50 text-sky-700' },
+    { title: 'Production Team', category: 'Production Team', count: countInGroup('Production Team'), icon: Package, color: 'bg-blue-50 text-blue-700' },
+    { title: 'Godown Managers', category: 'Godown Manager', count: countInGroup('Godown Manager'), icon: Building2, color: 'bg-purple-50 text-purple-600' },
+    { title: 'Godown In-Charge', category: 'In-Charge', count: countInGroup('In-Charge'), icon: UserCheck, color: 'bg-emerald-50 text-emerald-600' },
+    { title: 'Sub-Godown Staff', category: 'Sub-Godown Staff', count: countInGroup('Sub-Godown Staff'), icon: Warehouse, color: 'bg-sky-50 text-sky-700' }
   ];
 
   // Filtered member list when drilled down into a Role Card (e.g. "All Members")
   const drilledUsers = React.useMemo(() => {
     if (!activeRoleGroup) return [];
     let base = users;
-    if (activeRoleGroup.category === 'Super Admin') {
-      base = users.filter((u) => u.role_category === 'Super Admin' || u.role_title?.toLowerCase().includes('super admin') || u.role_title?.toLowerCase().includes('managing director'));
-    } else if (activeRoleGroup.category === 'Admin') {
-      base = users.filter((u) => u.role_category === 'Admin' || u.role_title?.toLowerCase().includes('ceo') || (u.role_title?.toLowerCase().includes('admin') && !u.role_title?.toLowerCase().includes('super')));
-    } else if (activeRoleGroup.category === 'Purchase Manager') {
-      base = users.filter((u) => isPurchaseMgrRecord(u));
-    } else if (activeRoleGroup.category === 'Production Team') {
-      base = users.filter((u) => u.id === 'USR-19' || u.role_category === 'Production Team' || u.role_title?.toLowerCase().includes('production planner') || u.role_title?.toLowerCase().includes('production'));
-    } else if (activeRoleGroup.category === 'Godown Manager' || activeRoleGroup.category === 'Manager') {
-      base = users.filter((u) => !isPurchaseMgrRecord(u) && !isSubGodownStaffRecord(u) && (u.role_category === 'Godown Manager' || u.role_title?.toLowerCase().includes('manager')) && !u.role_title?.toLowerCase().includes('director'));
-    } else if (activeRoleGroup.category === 'In-Charge') {
-      base = users.filter((u) => !isSubGodownStaffRecord(u) && (u.role_category === 'In-Charge' || u.role_category === 'Godown In-Charge' || u.role_title?.toLowerCase().includes('in-charge')));
-    } else if (activeRoleGroup.category === 'Sub-Godown Staff') {
-      base = users.filter((u) => isSubGodownStaffRecord(u)).sort(subGodownStaffSort);
-    } else if (activeRoleGroup.category !== 'ALL') {
-      base = users.filter((u) => u.role_category === activeRoleGroup.category);
-    }
+    const cat = activeRoleGroup.category === 'Manager' ? 'Godown Manager' : activeRoleGroup.category;
+    if (cat !== 'ALL') base = users.filter((u) => memberGroupOf(u) === cat);
+    if (cat === 'Sub-Godown Staff') base = [...base].sort(subGodownStaffSort);
 
     if (statusFilter === 'ACTIVE') {
       base = base.filter((u) => u.is_active !== 0 || isSuperAdminUser(u));
@@ -561,8 +516,9 @@ export function AdminConsoleView({
     const q = memberSearch.toLowerCase();
     return base.filter(
       (u) =>
-        u.full_name.toLowerCase().includes(q) ||
-        u.role_title.toLowerCase().includes(q) ||
+        String(u.full_name || '').toLowerCase().includes(q) ||
+        String(u.role_title || '').toLowerCase().includes(q) ||
+        String(u.username || '').toLowerCase().includes(q) ||
         (u.place && u.place.toLowerCase().includes(q)) ||
         (u.unit_name && u.unit_name.toLowerCase().includes(q))
     );
