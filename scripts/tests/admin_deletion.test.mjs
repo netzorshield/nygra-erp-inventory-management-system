@@ -5,6 +5,7 @@
 // <dbPath> is that server's SQLite file; it is used only to fast-forward one request's expiry.
 
 import { DatabaseSync } from 'node:sqlite';
+import { registerAuditFunctions } from '../../server/auditTrail.js';
 
 const BASE = process.argv[2] || 'http://127.0.0.1:3001';
 const PW = process.argv[3];
@@ -130,6 +131,7 @@ check('requester cancels', cx1.status === 200);
 // --- Expiry
 const r3 = await call(sa3, 'POST', '/api/admin-deletion-requests', { target_admin_id: SA2 });
 const dbh = new DatabaseSync(DB_PATH);
+registerAuditFunctions(dbh); // admin_deletion_requests is under the hash-chained audit trail
 dbh.prepare('UPDATE admin_deletion_requests SET expires_at = ? WHERE id = ?').run(new Date(Date.now() - 1000).toISOString(), r3.json.request?.id);
 dbh.close();
 const exp = await call(sa2, 'POST', `/api/admin-deletion-requests/${r3.json.request?.id}/approve`, { password: SA2_PW });
@@ -172,7 +174,9 @@ const a6 = await call(sa3, 'POST', `/api/admin-deletion-requests/${r6.json.reque
 check('SA3 approves their own deletion', a6.status === 200);
 const lastCheck = await call(sa1, 'GET', '/api/admin-deletion-requests');
 const a5 = await call(sa1, 'POST', `/api/admin-deletion-requests/${r5.json.request?.id}/approve`, { password: PW });
-check('request raised by a now-deleted admin is cancelled, not executed', a5.status === 409 && a5.json.code === 'REQUESTER_INVALID', JSON.stringify(a5.json));
+// Cancelled eagerly when its requester was deleted (REQUEST_NOT_PENDING); REQUESTER_INVALID is the
+// in-transaction fallback. Either way: cancelled, never executed.
+check('request raised by a now-deleted admin is cancelled, not executed', a5.status === 409 && (a5.json.code === 'REQUESTER_INVALID' || (a5.json.code === 'REQUEST_NOT_PENDING' && a5.json.request?.status === 'cancelled')), JSON.stringify(a5.json));
 check('remaining Super Admin is unaffected', lastCheck.status === 200);
 const solo = await call(sa1, 'POST', '/api/admin-deletion-requests', { target_admin_id: SA3, reason: 'again' });
 check('deleted admin cannot be targeted', solo.status === 404, `${solo.status} ${JSON.stringify(solo.json)}`);

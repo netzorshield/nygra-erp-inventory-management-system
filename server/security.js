@@ -744,7 +744,9 @@ export function createSecurity({ getDb, isSuperAdminUser, sanitizeUser, isProduc
     }
   }
 
-  const DEDUPE_EXEMPT = /^\/api\/(auth\/|logs\/event|events|export\/excel|role-dashboard-layouts(\/|$)|enterprise-studio(\/|$))/;
+  // admin-deletion-requests: the database (unique pending index + status checks) already answers a
+// repeat correctly; a replayed "request sent" after the request was withdrawn would be a lie.
+const DEDUPE_EXEMPT = /^\/api\/(auth\/|logs\/event|events|export\/excel|role-dashboard-layouts(\/|$)|enterprise-studio(\/|$)|admin-deletion-requests(\/|$))/;
 
   function applyDuplicateGuard(req, res, actorKey) {
     if (DEDUPE_EXEMPT.test(req.path)) return false;

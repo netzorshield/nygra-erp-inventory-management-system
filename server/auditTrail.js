@@ -49,7 +49,9 @@ export const AUDITED_TABLES = [
   'sub_godown_inventory',
   'sub_godown_ledger',
   'auth_security_audit',
-  'app_settings'
+  'app_settings',
+  'admin_deletion_requests',
+  'admin_deletion_audit_log'
 ];
 
 // Never copied into the audit trail (secrets) / summarised as length only (large images/signatures)
