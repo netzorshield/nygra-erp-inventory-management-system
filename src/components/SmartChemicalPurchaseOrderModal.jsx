@@ -1361,7 +1361,7 @@ _Please acknowledge receipt and confirm loading dispatch date._`;
                     </label>
                     <input
                       type="number"
-                      step="0.01"
+                      step="any"
                       required
                       min="0.1"
                       value={form.rate}
