@@ -221,7 +221,10 @@ function atomicRouteHandler(handler) {
       }
     }
 
-    const failed = Boolean(threw) || res.statusCode >= 400 || (nextArgs && nextArgs[0]);
+    // A handler may opt in to keeping deliberate writes made before an error response
+    // (e.g. a failed-attempt counter or a security audit row) via res.locals.commitOnErrorStatus.
+    const failed =
+      Boolean(threw) || (res.statusCode >= 400 && !res.locals?.commitOnErrorStatus) || (nextArgs && nextArgs[0]);
     restore();
     try {
       if (failed) {
@@ -5176,7 +5179,7 @@ app.get('/api/bootstrap', (req, res) => {
   res.set('Expires', '0');
   const unitTypes = db.prepare('SELECT * FROM unit_types ORDER BY id ASC').all();
   const units = db.prepare('SELECT * FROM units').all();
-  const users = db.prepare('SELECT * FROM users').all().map(sanitizeUser);
+  const users = db.prepare('SELECT * FROM users WHERE deleted_at IS NULL').all().map(sanitizeUser);
   const inventory = db.prepare('SELECT * FROM inventory_items').all();
   const grns = db.prepare('SELECT * FROM purchase_grns ORDER BY created_at DESC').all();
   const batches = db.prepare('SELECT * FROM factory_batches ORDER BY started_date DESC').all();
@@ -10970,7 +10973,8 @@ app.post('/api/auth/login', (req, res) => {
 
     // Deterministic identifier resolution (strongest match first) so one account can never
     // shadow another: 1) exact username, 2) phone number, 3) unique full name, 4) legacy aliases.
-    const allUsers = db.prepare('SELECT * FROM users ORDER BY id ASC').all();
+    // Deleted (soft-deleted) accounts are invisible to sign-in: same answer as an unknown user.
+    const allUsers = db.prepare('SELECT * FROM users WHERE deleted_at IS NULL ORDER BY id ASC').all();
     const phoneMatches = (u) => {
       if (!digitsId) return false;
       const uPhoneDigits = String(u.phone || '').replace(/\D/g, '');
@@ -11334,7 +11338,7 @@ app.put('/api/users/:id', (req, res) => {
     const { id } = req.params;
     const u = req.body || {};
     const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
-    if (!existing) return res.status(404).json({ error: 'User not found' });
+    if (!existing || existing.deleted_at) return res.status(404).json({ error: 'User not found' });
 
     const actorId = u.actor_id || req.headers['x-actor-user-id'] || req.headers['x-actor-id'] || '';
     const actorRow = actorId ? db.prepare('SELECT * FROM users WHERE id = ?').get(String(actorId)) : null;
@@ -11364,6 +11368,12 @@ app.put('/api/users/:id', (req, res) => {
     if ((roleTitleChanged || roleCatChanged || unitIdChanged || unitNameChanged) && !actorIsSuperAdmin) {
       return res.status(403).json({ error: 'Forbidden: Only Super Admin accounts can modify user roles, units, or privilege levels.' });
     }
+    const putTakeover = crossSuperAdminTakeoverProblem(req, existing, {
+      passwordChange: u.new_password !== undefined && String(u.new_password).length > 0,
+      roleChange: roleTitleChanged || roleCatChanged,
+      usernameChange: nextUsername !== existing.username
+    });
+    if (putTakeover) return res.status(403).json({ error: putTakeover, code: 'SUPER_ADMIN_PROTECTED' });
 
     let nextPasswordHash = existing.password_hash;
     const requestedNewPwd = u.new_password !== undefined ? String(u.new_password) : '';
@@ -11488,6 +11498,19 @@ app.put('/api/users/:id', (req, res) => {
 });
 
 // Self-Service Password Update Endpoint (for Profile page)
+// One Super Admin must not be able to take over another Super Admin's account: that would
+// bypass the two-step deletion approval (sign in as them and approve) or let them be demoted
+// and then deleted directly. Returns an error message, or '' when allowed.
+function crossSuperAdminTakeoverProblem(req, targetRow, { passwordChange = false, roleChange = false, usernameChange = false } = {}) {
+  if (!targetRow || !isSuperAdminUser(targetRow)) return '';
+  const sessionId = String(req.auth?.user?.id || '');
+  if (sessionId && sessionId === String(targetRow.id) && !req.auth?.impersonating) return '';
+  if (passwordChange) return "Another Super Admin's password cannot be reset. They must change it themselves from their own account.";
+  if (roleChange) return "Another Super Admin's role cannot be changed. To remove them, raise a deletion request they must approve.";
+  if (usernameChange) return "Another Super Admin's username cannot be changed.";
+  return '';
+}
+
 app.post('/api/users/:id/password', (req, res) => {
   const { id } = req.params;
   const { current_password, new_password } = req.body || {};
@@ -11496,6 +11519,8 @@ app.post('/api/users/:id/password', (req, res) => {
   if (req.auth?.user?.id !== id && !isSuperAdminUser(req.auth?.user)) {
     return res.status(403).json({ error: 'Forbidden: You can only change your own password.' });
   }
+  const pwdTakeover = crossSuperAdminTakeoverProblem(req, existing, { passwordChange: true });
+  if (pwdTakeover) return res.status(403).json({ error: pwdTakeover, code: 'SUPER_ADMIN_PROTECTED' });
 
   // Changing YOUR OWN password requires proving you know the current one.
   // A Super Admin resetting SOMEONE ELSE'S password cannot know it — and must be able to,
@@ -11587,7 +11612,7 @@ function requireSuperAdminForVault(req, res) {
 app.get('/api/users/credentials/status', (req, res) => {
   if (!requireSuperAdminForVault(req, res)) return;
   const status = vaultStatus(db);
-  const users = db.prepare('SELECT id, username, full_name, role_title, is_active FROM users').all();
+  const users = db.prepare('SELECT id, username, full_name, role_title, is_active FROM users WHERE deleted_at IS NULL').all();
   const storedFor = new Set(status.entries.map((e) => e.user_id));
   res.set('Cache-Control', 'no-store');
   res.json({
@@ -11610,8 +11635,19 @@ app.get('/api/users/credentials/status', (req, res) => {
 app.get('/api/users/:id/credential', (req, res) => {
   if (!requireSuperAdminForVault(req, res)) return;
   const { id } = req.params;
-  const target = db.prepare('SELECT id, username, full_name, role_title FROM users WHERE id = ?').get(id);
+  const target = db.prepare('SELECT id, username, full_name, role_title, role_category FROM users WHERE id = ?').get(id);
   if (!target) return res.status(404).json({ success: false, error: 'User not found' });
+  if (isSuperAdminUser(target) && String(req.auth?.user?.id || '') !== String(target.id)) {
+    res.locals.commitOnErrorStatus = true; // keep the audit row with the 403
+    writeSystemAuditLog({
+      ...vaultAuditIdentity(req),
+      actionType: 'CREDENTIAL_VIEW_BLOCKED',
+      moduleName: 'User Accounts & Access',
+      recordRef: id,
+      description: `Blocked: attempted to view the stored password of another Super Admin ("${target.username || id}").`
+    });
+    return res.status(403).json({ success: false, code: 'SUPER_ADMIN_PROTECTED', error: "Another Super Admin's stored password cannot be viewed." });
+  }
 
   const result = openPassword(db, id);
   res.set('Cache-Control', 'no-store');
@@ -11662,7 +11698,7 @@ app.get('/api/users/credentials/reveal-all', (req, res) => {
   if (!isVaultEnabled()) {
     return res.status(409).json({ success: false, error: 'The credential vault is switched off on this server.', code: 'VAULT_DISABLED' });
   }
-  const users = db.prepare('SELECT id, username, full_name, role_title, is_active FROM users ORDER BY id').all();
+  const users = db.prepare('SELECT id, username, full_name, role_title, is_active FROM users WHERE deleted_at IS NULL ORDER BY id').all();
   const revealed = [];
   for (const u of users) {
     const r = openPassword(db, u.id);
@@ -11954,17 +11990,230 @@ app.patch('/api/users/:id/status', (req, res) => {
   res.json({ success: true, id, is_active: nextStatus });
 });
 
-// Delete a User Profile (Strictly protects Super Admin accounts & cleans up granular permissions)
+// =========================================================================
+// SUPER ADMIN ACCOUNT DELETION — MUTUAL CONFIRMATION (TWO-STEP APPROVAL)
+//
+// A Super Admin can never delete another Super Admin directly. Deleting one creates a
+// pending request; only the TARGET, signed in to their own account (no Hyper Jump) and
+// re-entering their password, can approve it. Approval soft-deletes the account
+// (row kept for audit history), revokes every session, and blocks sign-in for good.
+// =========================================================================
+const ADMIN_DELETION_TTL_HOURS = Math.min(
+  168,
+  Math.max(1, Number(process.env.ADMIN_DELETION_REQUEST_TTL_HOURS || 48) || 48)
+);
+const ADMIN_DELETION_MAX_PASSWORD_ATTEMPTS = 5;
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS admin_deletion_requests (
+    id TEXT PRIMARY KEY,
+    requester_id TEXT NOT NULL,
+    requester_name TEXT NOT NULL DEFAULT '',
+    target_admin_id TEXT NOT NULL,
+    target_name TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending'
+      CHECK (status IN ('pending', 'approved', 'rejected', 'expired', 'cancelled')),
+    reason TEXT NOT NULL DEFAULT '',
+    decision_note TEXT NOT NULL DEFAULT '',
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
+    decided_by TEXT,
+    decided_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+  );
+  -- At most ONE pending request per target, enforced by the database itself (race-safe).
+  CREATE UNIQUE INDEX IF NOT EXISTS ux_admin_deletion_one_pending
+    ON admin_deletion_requests(target_admin_id) WHERE status = 'pending';
+  CREATE INDEX IF NOT EXISTS ix_admin_deletion_requester ON admin_deletion_requests(requester_id, status);
+
+  CREATE TABLE IF NOT EXISTS admin_deletion_audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    request_id TEXT,
+    event TEXT NOT NULL,
+    actor_id TEXT NOT NULL DEFAULT '',
+    actor_name TEXT NOT NULL DEFAULT '',
+    target_admin_id TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '',
+    ip_address TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+`);
+for (const col of ['deleted_at TEXT', 'deleted_by TEXT']) {
+  try {
+    db.exec(`ALTER TABLE users ADD COLUMN ${col}`);
+  } catch {}
+}
+// Boot code above re-activates every Super Admin row; a soft-deleted one must stay inactive.
+db.exec('UPDATE users SET is_active = 0 WHERE deleted_at IS NOT NULL AND is_active != 0');
+
+function isActiveSuperAdminRow(u) {
+  return Boolean(u && !u.deleted_at && isSuperAdminUser(u));
+}
+
+function countActiveSuperAdmins() {
+  return db
+    .prepare('SELECT * FROM users WHERE deleted_at IS NULL')
+    .all()
+    .filter((u) => isSuperAdminUser(u)).length;
+}
+
+function logAdminDeletionEvent({ requestId = null, event, actor = null, targetId = '', detail = '', req = null }) {
+  const nowIso = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO admin_deletion_audit_log (request_id, event, actor_id, actor_name, target_admin_id, detail, ip_address, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    requestId,
+    event,
+    String(actor?.id || 'SYSTEM'),
+    String(actor?.full_name || 'System'),
+    String(targetId || ''),
+    String(detail || '').slice(0, 1000),
+    String(req?.ip || ''),
+    nowIso
+  );
+  // Mirror into the general activity log so it shows on the Logs page too.
+  writeSystemAuditLog({
+    userId: actor?.id || 'SYSTEM',
+    userName: actor?.full_name || 'System',
+    roleTitle: actor?.role_title || 'System',
+    unitName: actor?.unit_name || 'Corporate HQ',
+    actionType: `SA_DELETION_${event}`,
+    moduleName: 'User Accounts & Access',
+    recordRef: requestId || targetId || '',
+    description: String(detail || '').slice(0, 1000),
+    ipAddress: req?.ip || undefined
+  });
+}
+
+// Marks overdue pending requests as expired (lazily, whenever requests are touched).
+function expireStaleAdminDeletionRequests(req = null) {
+  const nowIso = new Date().toISOString();
+  const stale = db
+    .prepare("SELECT * FROM admin_deletion_requests WHERE status = 'pending' AND expires_at <= ?")
+    .all(nowIso);
+  for (const r of stale) {
+    const changed = db
+      .prepare("UPDATE admin_deletion_requests SET status = 'expired', updated_at = ? WHERE id = ? AND status = 'pending'")
+      .run(nowIso, r.id).changes;
+    if (changed) {
+      if (req?.res?.locals) req.res.locals.commitOnErrorStatus = true;
+      logAdminDeletionEvent({
+        requestId: r.id,
+        event: 'REQUEST_EXPIRED',
+        targetId: r.target_admin_id,
+        detail: `Deletion request for "${r.target_name}" (raised by ${r.requester_name}) expired unanswered at ${r.expires_at}.`,
+        req
+      });
+    }
+  }
+}
+
+// The signed-in Super Admin, acting as themselves. Hyper Jump is refused: these decisions
+// must be made by the real person behind the session.
+function requireOwnSuperAdminSession(req, res) {
+  const sessionUser = req.auth?.user;
+  const fresh = sessionUser ? db.prepare('SELECT * FROM users WHERE id = ?').get(sessionUser.id) : null;
+  if (!isActiveSuperAdminRow(fresh)) {
+    res.status(403).json({ success: false, code: 'FORBIDDEN', error: 'Forbidden: Only Super Admin accounts can manage Super Admin deletion requests.' });
+    return null;
+  }
+  if (req.auth?.impersonating) {
+    res.status(403).json({
+      success: false,
+      code: 'FORBIDDEN_WHILE_IMPERSONATING',
+      error: 'Leave Hyper Jump first. Super Admin deletion requests can only be handled from your own account.'
+    });
+    return null;
+  }
+  return fresh;
+}
+
+function publicAdminDeletionRequest(r) {
+  if (!r) return r;
+  const { failed_attempts, ...rest } = r;
+  return { ...rest, attempts_left: Math.max(0, ADMIN_DELETION_MAX_PASSWORD_ATTEMPTS - Number(failed_attempts || 0)) };
+}
+
+function createAdminDeletionRequest(req, requester, targetId, reasonRaw) {
+  expireStaleAdminDeletionRequests(req);
+  const target = db.prepare('SELECT * FROM users WHERE id = ?').get(String(targetId || ''));
+  if (!target || target.deleted_at) {
+    return { status: 404, body: { success: false, error: 'User not found.' } };
+  }
+  if (!isSuperAdminUser(target)) {
+    return { status: 400, body: { success: false, error: `${target.full_name} is not a Super Admin. Delete the account directly instead.` } };
+  }
+  if (target.id === requester.id) {
+    return { status: 400, body: { success: false, code: 'SELF_DELETION', error: 'You cannot request deletion of your own account. Another Super Admin must raise the request.' } };
+  }
+  if (countActiveSuperAdmins() <= 1) {
+    return { status: 409, body: { success: false, code: 'LAST_SUPER_ADMIN', error: 'This is the last Super Admin account. It cannot be deleted, or nobody could administer the ERP.' } };
+  }
+  const existing = db
+    .prepare("SELECT * FROM admin_deletion_requests WHERE target_admin_id = ? AND status = 'pending'")
+    .get(target.id);
+  if (existing) {
+    return {
+      status: 409,
+      body: {
+        success: false,
+        code: 'REQUEST_ALREADY_PENDING',
+        error: `A deletion request for ${target.full_name} is already waiting for their decision (raised by ${existing.requester_name} on ${existing.created_at.slice(0, 16).replace('T', ' ')} UTC).`,
+        request: publicAdminDeletionRequest(existing)
+      }
+    };
+  }
+  const reason = String(reasonRaw || '').trim().slice(0, 500);
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const expiresIso = new Date(now.getTime() + ADMIN_DELETION_TTL_HOURS * 3600 * 1000).toISOString();
+  const id = genUniqueId('SADR');
+  try {
+    db.prepare(`
+      INSERT INTO admin_deletion_requests (
+        id, requester_id, requester_name, target_admin_id, target_name, status, reason, created_at, updated_at, expires_at
+      ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
+    `).run(id, requester.id, requester.full_name || requester.id, target.id, target.full_name || target.id, reason, nowIso, nowIso, expiresIso);
+  } catch (err) {
+    if (/UNIQUE/i.test(String(err?.message || ''))) {
+      return { status: 409, body: { success: false, code: 'REQUEST_ALREADY_PENDING', error: `A deletion request for ${target.full_name} is already pending.` } };
+    }
+    throw err;
+  }
+  logAdminDeletionEvent({
+    requestId: id,
+    event: 'REQUEST_CREATED',
+    actor: requester,
+    targetId: target.id,
+    detail: `${requester.full_name} requested deletion of Super Admin "${target.full_name}" (${target.id}). Expires ${expiresIso}.${reason ? ` Reason: ${reason}` : ''}`,
+    req
+  });
+  const created = db.prepare('SELECT * FROM admin_deletion_requests WHERE id = ?').get(id);
+  return {
+    status: 202,
+    body: {
+      success: true,
+      pending: true,
+      request: publicAdminDeletionRequest(created),
+      message: `A deletion confirmation request has been sent to ${target.full_name}. The account will only be deleted once they approve it.`
+    }
+  };
+}
+
+// Delete a User Profile. Ordinary accounts are deleted at once (Super Admin only);
+// a Super Admin account is never deleted here: a two-step deletion request is raised instead.
 app.delete('/api/users/:id', (req, res) => {
   try {
     const { id } = req.params;
     const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
-    if (!existing) return res.status(404).json({ success: false, error: 'User not found' });
+    if (!existing || existing.deleted_at) return res.status(404).json({ success: false, error: 'User not found' });
     if (isSuperAdminUser(existing)) {
-      return res.status(403).json({
-        success: false,
-        error: 'Super Admin accounts are permanently protected and cannot be deleted.'
-      });
+      const requester = requireOwnSuperAdminSession(req, res);
+      if (!requester) return;
+      const result = createAdminDeletionRequest(req, requester, id, req.body?.reason ?? req.query?.reason);
+      return res.status(result.status).json(result.body);
     }
     const actor = resolveActorFromRequest(req);
     if (actor && !isSuperAdminUser(actor)) {
@@ -11979,6 +12228,200 @@ app.delete('/api/users/:id', (req, res) => {
   } catch (err) {
     res.status(500).json({ success: false, error: err?.message || 'Failed to delete user' });
   }
+});
+
+// Raise a deletion request explicitly (same rules as DELETE /api/users/:id for a Super Admin).
+app.post('/api/admin-deletion-requests', (req, res) => {
+  try {
+    const requester = requireOwnSuperAdminSession(req, res);
+    if (!requester) return;
+    const result = createAdminDeletionRequest(req, requester, req.body?.target_admin_id, req.body?.reason);
+    res.status(result.status).json(result.body);
+  } catch (err) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to create the deletion request.' });
+  }
+});
+
+// Requests addressed to me (incoming) and raised by me (outgoing).
+app.get('/api/admin-deletion-requests', (req, res) => {
+  try {
+    const me = requireOwnSuperAdminSession(req, res);
+    if (!me) return;
+    expireStaleAdminDeletionRequests(req);
+    const incoming = db
+      .prepare("SELECT * FROM admin_deletion_requests WHERE target_admin_id = ? AND status = 'pending' ORDER BY created_at DESC")
+      .all(me.id)
+      .map(publicAdminDeletionRequest);
+    const outgoing = db
+      .prepare('SELECT * FROM admin_deletion_requests WHERE requester_id = ? ORDER BY created_at DESC LIMIT 20')
+      .all(me.id)
+      .map(publicAdminDeletionRequest);
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true, ttl_hours: ADMIN_DELETION_TTL_HOURS, incoming, outgoing });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to load deletion requests.' });
+  }
+});
+
+function loadPendingRequestFor(req, res, id) {
+  expireStaleAdminDeletionRequests(req);
+  const r = db.prepare('SELECT * FROM admin_deletion_requests WHERE id = ?').get(String(id || ''));
+  if (!r) {
+    res.status(404).json({ success: false, error: 'Deletion request not found.' });
+    return null;
+  }
+  if (r.status !== 'pending') {
+    res.status(409).json({ success: false, code: 'REQUEST_NOT_PENDING', error: `This request is no longer pending (status: ${r.status}).`, request: publicAdminDeletionRequest(r) });
+    return null;
+  }
+  return r;
+}
+
+// The TARGET approves the deletion of their own account, re-entering their password.
+app.post('/api/admin-deletion-requests/:id/approve', (req, res) => {
+  try {
+    const me = requireOwnSuperAdminSession(req, res);
+    if (!me) return;
+    const r = loadPendingRequestFor(req, res, req.params.id);
+    if (!r) return;
+    if (r.target_admin_id !== me.id) {
+      res.locals.commitOnErrorStatus = true;
+      logAdminDeletionEvent({ requestId: r.id, event: 'APPROVAL_FORBIDDEN', actor: me, targetId: r.target_admin_id, detail: `${me.full_name} tried to approve a deletion request addressed to "${r.target_name}". Only the target can approve.`, req });
+      return res.status(403).json({ success: false, code: 'NOT_TARGET', error: 'Only the Super Admin whose account would be deleted can approve this request.' });
+    }
+
+    if (!passwordMatches(String(req.body?.password ?? ''), me.password_hash)) {
+      const attempts = Number(r.failed_attempts || 0) + 1;
+      const exhausted = attempts >= ADMIN_DELETION_MAX_PASSWORD_ATTEMPTS;
+      const nowIso = new Date().toISOString();
+      res.locals.commitOnErrorStatus = true; // the attempt counter and audit row must survive the error status
+      db.prepare(
+        `UPDATE admin_deletion_requests SET failed_attempts = ?, updated_at = ?${exhausted ? ", status = 'cancelled', decision_note = 'Cancelled automatically after too many incorrect passwords.', decided_by = 'SYSTEM', decided_at = ?" : ''} WHERE id = ?`
+      ).run(...(exhausted ? [attempts, nowIso, nowIso, r.id] : [attempts, nowIso, r.id]));
+      logAdminDeletionEvent({
+        requestId: r.id,
+        event: exhausted ? 'REQUEST_CANCELLED_PASSWORD_LIMIT' : 'APPROVAL_PASSWORD_FAILED',
+        actor: me,
+        targetId: me.id,
+        detail: exhausted
+          ? `Approval cancelled after ${attempts} incorrect passwords for "${me.full_name}". The account was NOT deleted.`
+          : `Incorrect password on approval attempt ${attempts}/${ADMIN_DELETION_MAX_PASSWORD_ATTEMPTS} by "${me.full_name}".`,
+        req
+      });
+      // 400, not 401: the web client treats any 401 as an expired session and signs the user out.
+      return res.status(exhausted ? 409 : 400).json({
+        success: false,
+        code: exhausted ? 'TOO_MANY_ATTEMPTS' : 'BAD_PASSWORD',
+        error: exhausted
+          ? 'Too many incorrect passwords. The request was cancelled and your account was not deleted.'
+          : `Incorrect password. ${ADMIN_DELETION_MAX_PASSWORD_ATTEMPTS - attempts} attempt(s) left.`
+      });
+    }
+
+    const requester = db.prepare('SELECT * FROM users WHERE id = ?').get(r.requester_id);
+    const nowIso = new Date().toISOString();
+    let blocked = null;
+    runAtomicImmediate(() => {
+      // Re-check everything inside the write lock: still pending, not expired, still the last-admin safe.
+      const cur = db.prepare('SELECT * FROM admin_deletion_requests WHERE id = ?').get(r.id);
+      if (!cur || cur.status !== 'pending') {
+        blocked = { status: 409, code: 'REQUEST_NOT_PENDING', error: 'This request is no longer pending.' };
+        return;
+      }
+      if (cur.expires_at <= nowIso) {
+        db.prepare("UPDATE admin_deletion_requests SET status = 'expired', updated_at = ? WHERE id = ?").run(nowIso, r.id);
+        blocked = { status: 409, code: 'REQUEST_EXPIRED', error: 'This request has expired.', event: 'REQUEST_EXPIRED' };
+        return;
+      }
+      if (!isActiveSuperAdminRow(requester)) {
+        db.prepare("UPDATE admin_deletion_requests SET status = 'cancelled', decision_note = 'Requester is no longer an active Super Admin.', decided_by = 'SYSTEM', decided_at = ?, updated_at = ? WHERE id = ?").run(nowIso, nowIso, r.id);
+        blocked = { status: 409, code: 'REQUESTER_INVALID', error: 'The Super Admin who raised this request is no longer active, so it was cancelled. Your account was not deleted.', event: 'REQUEST_CANCELLED' };
+        return;
+      }
+      if (countActiveSuperAdmins() <= 1) {
+        blocked = { status: 409, code: 'LAST_SUPER_ADMIN', error: 'You are the last Super Admin. Your account cannot be deleted.' };
+        return;
+      }
+      db.prepare(
+        "UPDATE admin_deletion_requests SET status = 'approved', decided_by = ?, decided_at = ?, updated_at = ? WHERE id = ?"
+      ).run(me.id, nowIso, nowIso, r.id);
+      // Soft delete: keep the row for audit history, make sign-in impossible.
+      // The username is released (a non-empty tombstone, so boot backfill never re-seeds it) so the
+      // same name can be given to a new account; the original stays in the audit log.
+      const tombstone = `deleted-${String(me.id).toLowerCase()}-${Date.now().toString(36)}`;
+      db.prepare(
+        'UPDATE users SET is_active = 0, deleted_at = ?, deleted_by = ?, password_hash = ?, username = ? WHERE id = ?'
+      ).run(nowIso, r.requester_id, hashPassword(crypto.randomBytes(32).toString('base64url')), tombstone, me.id);
+      db.prepare('DELETE FROM user_granular_permissions WHERE user_id = ?').run(me.id);
+      forgetPassword(db, me.id);
+      security.revokeUserSessions(me.id);
+    });
+    if (blocked) {
+      res.locals.commitOnErrorStatus = true; // keep the expired / cancelled status and its audit row
+      if (blocked.event) {
+        logAdminDeletionEvent({ requestId: r.id, event: blocked.event, actor: me, targetId: me.id, detail: blocked.error, req });
+      }
+      return res.status(blocked.status).json({ success: false, code: blocked.code, error: blocked.error });
+    }
+    logAdminDeletionEvent({ requestId: r.id, event: 'REQUEST_APPROVED', actor: me, targetId: me.id, detail: `"${me.full_name}" approved the deletion of their own account (requested by ${r.requester_name}).`, req });
+    logAdminDeletionEvent({ requestId: r.id, event: 'ACCOUNT_DELETED', actor: me, targetId: me.id, detail: `Super Admin account "${me.full_name}" (${me.id}, username "${me.username || ''}") soft-deleted; username released; all sessions revoked.`, req });
+    res.json({ success: true, deleted: true, logged_out: true, message: 'Your account has been deleted and you have been signed out on every device.' });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to approve the deletion request.' });
+  }
+});
+
+// The TARGET rejects the request; the requester sees it in their outgoing list.
+app.post('/api/admin-deletion-requests/:id/reject', (req, res) => {
+  try {
+    const me = requireOwnSuperAdminSession(req, res);
+    if (!me) return;
+    const r = loadPendingRequestFor(req, res, req.params.id);
+    if (!r) return;
+    if (r.target_admin_id !== me.id) {
+      return res.status(403).json({ success: false, code: 'NOT_TARGET', error: 'Only the Super Admin named in this request can reject it.' });
+    }
+    const nowIso = new Date().toISOString();
+    const note = String(req.body?.note || '').trim().slice(0, 500);
+    const changed = db
+      .prepare("UPDATE admin_deletion_requests SET status = 'rejected', decision_note = ?, decided_by = ?, decided_at = ?, updated_at = ? WHERE id = ? AND status = 'pending'")
+      .run(note, me.id, nowIso, nowIso, r.id).changes;
+    if (!changed) return res.status(409).json({ success: false, code: 'REQUEST_NOT_PENDING', error: 'This request is no longer pending.' });
+    logAdminDeletionEvent({ requestId: r.id, event: 'REQUEST_REJECTED', actor: me, targetId: me.id, detail: `"${me.full_name}" rejected the deletion request raised by ${r.requester_name}.${note ? ` Note: ${note}` : ''}`, req });
+    res.json({ success: true, request: publicAdminDeletionRequest(db.prepare('SELECT * FROM admin_deletion_requests WHERE id = ?').get(r.id)), message: `Request rejected. ${r.requester_name} has been notified.` });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to reject the deletion request.' });
+  }
+});
+
+// The REQUESTER withdraws a pending request.
+app.post('/api/admin-deletion-requests/:id/cancel', (req, res) => {
+  try {
+    const me = requireOwnSuperAdminSession(req, res);
+    if (!me) return;
+    const r = loadPendingRequestFor(req, res, req.params.id);
+    if (!r) return;
+    if (r.requester_id !== me.id) {
+      return res.status(403).json({ success: false, code: 'NOT_REQUESTER', error: 'Only the Super Admin who raised this request can cancel it.' });
+    }
+    const nowIso = new Date().toISOString();
+    const changed = db
+      .prepare("UPDATE admin_deletion_requests SET status = 'cancelled', decision_note = ?, decided_by = ?, decided_at = ?, updated_at = ? WHERE id = ? AND status = 'pending'")
+      .run(String(req.body?.note || 'Withdrawn by requester').trim().slice(0, 500), me.id, nowIso, nowIso, r.id).changes;
+    if (!changed) return res.status(409).json({ success: false, code: 'REQUEST_NOT_PENDING', error: 'This request is no longer pending.' });
+    logAdminDeletionEvent({ requestId: r.id, event: 'REQUEST_CANCELLED', actor: me, targetId: r.target_admin_id, detail: `${me.full_name} withdrew the deletion request for "${r.target_name}".`, req });
+    res.json({ success: true, message: 'Deletion request withdrawn.' });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err?.message || 'Failed to cancel the deletion request.' });
+  }
+});
+
+// Full audit trail of this workflow (Super Admin only).
+app.get('/api/admin-deletion-requests/audit', (req, res) => {
+  const me = requireOwnSuperAdminSession(req, res);
+  if (!me) return;
+  res.set('Cache-Control', 'no-store');
+  res.json({ success: true, events: db.prepare('SELECT * FROM admin_deletion_audit_log ORDER BY id DESC LIMIT 500').all() });
 });
 
 // Create Inbound GRN
@@ -12317,7 +12760,7 @@ app.get('/api/hyper-jump/targets', (req, res) => {
   const superUser = requireSuperAdminSessionForHyperJump(req, res);
   if (!superUser) return;
   try {
-    const users = db.prepare('SELECT * FROM users ORDER BY full_name ASC').all().map(sanitizeUser);
+    const users = db.prepare('SELECT * FROM users WHERE deleted_at IS NULL ORDER BY full_name ASC').all().map(sanitizeUser);
     const subGodowns = loadAllSubGodownsWithSummary();
     res.json({
       success: true,
@@ -17071,7 +17514,7 @@ function provisionSubGodownStaffMember({ godown, roleType, spec, actorId }) {
 
   if (spec.mode === 'assign' && spec.existingUserId) {
     const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(spec.existingUserId);
-    if (!existing) throw new Error(`Selected user "${spec.existingUserId}" does not exist.`);
+    if (!existing || existing.deleted_at) throw new Error(`Selected user "${spec.existingUserId}" does not exist.`);
     if (isSuperAdminUser(existing)) throw new Error('Cannot reassign a Super Admin account as Sub-Godown staff.');
     db.prepare(`
       UPDATE users
@@ -22515,7 +22958,8 @@ try {
       } else if (done && done.value === marker) {
         console.log('[break-glass] Super Admin password was already reset to this seed value; skipped. Set RESET_SUPERADMIN_PASSWORD=0.');
       } else {
-        db.prepare('UPDATE users SET password_hash = ?, is_active = 1 WHERE id = ?').run(hashPassword(DEFAULT_ERP_PASSWORD), sa.id);
+        // Break-glass is the operator's last-resort recovery, so it also restores USR-01 if it was soft-deleted.
+        db.prepare('UPDATE users SET password_hash = ?, is_active = 1, deleted_at = NULL, deleted_by = NULL WHERE id = ?').run(hashPassword(DEFAULT_ERP_PASSWORD), sa.id);
         sealPassword(db, sa.id, DEFAULT_ERP_PASSWORD, 'BREAK_GLASS');
         security.revokeUserSessions(sa.id);
         db.prepare(

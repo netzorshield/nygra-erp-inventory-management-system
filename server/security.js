@@ -362,7 +362,7 @@ export function createSecurity({ getDb, isSuperAdminUser, sanitizeUser, isProduc
       return { error: 'AUTH_REQUIRED' };
     }
     const user = db().prepare('SELECT * FROM users WHERE id = ?').get(row.user_id);
-    if (!user || (Number(user.is_active) === 0 && !isSuperAdminUser(user))) {
+    if (!user || user.deleted_at || (Number(user.is_active) === 0 && !isSuperAdminUser(user))) {
       revokeFamily(row.family_id, 'account_inactive');
       return { error: 'AUTH_REQUIRED' };
     }
@@ -431,7 +431,7 @@ export function createSecurity({ getDb, isSuperAdminUser, sanitizeUser, isProduc
     if (verified.error) return { error: verified.error };
     const { claims } = verified;
     const user = db().prepare('SELECT * FROM users WHERE id = ?').get(claims.sub);
-    if (!user || (Number(user.is_active) === 0 && !isSuperAdminUser(user))) return { error: 'TOKEN_REVOKED' };
+    if (!user || user.deleted_at || (Number(user.is_active) === 0 && !isSuperAdminUser(user))) return { error: 'TOKEN_REVOKED' };
     if (Number(user.token_version || 0) !== Number(claims.tv)) return { error: 'TOKEN_REVOKED' };
     if (claims.sid && revokedFamilies.has(String(claims.sid))) return { error: 'TOKEN_REVOKED' };
     return { user, claims, session: { id: claims.sid, expires_at: claims.exp * 1000 } };
@@ -461,8 +461,8 @@ export function createSecurity({ getDb, isSuperAdminUser, sanitizeUser, isProduc
     return isStreamStillAuthorized(t.userId, t.tv) ? t : null;
   }
   function isStreamStillAuthorized(userId, tv) {
-    const user = db().prepare('SELECT id, role_title, role_category, is_active, token_version FROM users WHERE id = ?').get(userId);
-    if (!user || (Number(user.is_active) === 0 && !isSuperAdminUser(user))) return false;
+    const user = db().prepare('SELECT id, role_title, role_category, is_active, token_version, deleted_at FROM users WHERE id = ?').get(userId);
+    if (!user || user.deleted_at || (Number(user.is_active) === 0 && !isSuperAdminUser(user))) return false;
     return Number(user.token_version || 0) === Number(tv);
   }
 
@@ -646,7 +646,7 @@ export function createSecurity({ getDb, isSuperAdminUser, sanitizeUser, isProduc
     if (requested && requested !== sessionUser.id && isSuperAdminUser(sessionUser)) {
       // Super Admin "Hyper Jump": act with the target user's permissions (audited via req.auth)
       const target = db().prepare('SELECT * FROM users WHERE id = ?').get(requested);
-      if (target) actor = target;
+      if (target && !target.deleted_at) actor = target;
     }
 
     const name = String(actor.full_name || '');
