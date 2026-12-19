@@ -214,6 +214,14 @@ export function AdminConsoleView({
   }, [selectedMemberDetail?.id, newPasswordDraft, isOwnAccountSelected, currentPasswordDraft]);
 
   const viewerIsSuperAdmin = isSuperAdminUser(currentUser);
+  // Another Super Admin's sign-in details and role are theirs alone (the server enforces this too).
+  const editingOtherSuperAdmin = Boolean(
+    editMemberForm && isSuperAdminUser(selectedMemberDetail) && editMemberForm.id !== currentUser?.id
+  );
+  const [adminDeletionPanel, setAdminDeletionPanel] = React.useState(null); // { reason, busy, error }
+  React.useEffect(() => {
+    setAdminDeletionPanel(null);
+  }, [selectedMemberDetail?.id]);
   const viewerPerms = React.useMemo(() => getUserThresholdPermissions(currentUser), [currentUser]);
 
   // Unified cross-category inventory list for Global Critical Stock Threshold Management
@@ -1559,8 +1567,7 @@ export function AdminConsoleView({
                     >
                       Edit Profile
                     </button>
-                    {selectedMemberDetail.id !== 'USR-01' &&
-                      !String(selectedMemberDetail.role_title || '').toLowerCase().includes('super admin') && (
+                    {!isSuperAdminUser(selectedMemberDetail) && (
                         <button
                           type="button"
                           onClick={async () => {
@@ -1590,7 +1597,79 @@ export function AdminConsoleView({
                           Delete User
                         </button>
                       )}
+                    {viewerIsSuperAdmin &&
+                      isSuperAdminUser(selectedMemberDetail) &&
+                      selectedMemberDetail.id !== currentUser?.id && (
+                        <button
+                          type="button"
+                          data-action="request-admin-deletion"
+                          onClick={() => setAdminDeletionPanel({ reason: '', busy: false })}
+                          className="py-2.5 px-4 rounded-xl border border-red-300 bg-white hover:bg-red-50 text-xs font-bold text-red-700 transition-colors cursor-pointer"
+                        >
+                          Request Deletion
+                        </button>
+                      )}
                   </div>
+
+                  {adminDeletionPanel && isSuperAdminUser(selectedMemberDetail) && (
+                    <div className="mt-4 rounded-2xl border border-red-200 bg-red-50/60 p-4 space-y-2.5" data-admin-deletion-panel>
+                      <div className="text-xs font-black text-red-900">
+                        Request deletion of Super Admin "{selectedMemberDetail.full_name}"
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-red-900/80">
+                        A Super Admin cannot be deleted directly. {selectedMemberDetail.full_name} will be asked to
+                        approve with their own password; the request expires after 48 hours if they do not answer.
+                      </p>
+                      <textarea
+                        rows={2}
+                        maxLength={500}
+                        placeholder="Reason (optional, shown to them)"
+                        value={adminDeletionPanel.reason}
+                        onChange={(e) => setAdminDeletionPanel((p) => ({ ...p, reason: e.target.value }))}
+                        data-field="admin-deletion-reason"
+                        className="w-full rounded-xl border border-red-200 bg-white p-2.5 text-xs"
+                      />
+                      {adminDeletionPanel.error && (
+                        <div className="p-2.5 rounded-xl bg-rose-100 border border-rose-200 text-rose-800 text-xs font-semibold" data-admin-deletion-error>
+                          {adminDeletionPanel.error}
+                        </div>
+                      )}
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setAdminDeletionPanel(null)}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-700 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={adminDeletionPanel.busy}
+                          data-action="send-admin-deletion-request"
+                          onClick={async () => {
+                            setEditProfileError('');
+                            setEditProfileNotice('');
+                            setAdminDeletionPanel((p) => ({ ...p, busy: true, error: '' }));
+                            try {
+                              const res = await onDeleteUser(selectedMemberDetail.id, adminDeletionPanel.reason.trim());
+                              setEditProfileNotice(
+                                res?.message ||
+                                  `A deletion confirmation request has been sent to ${selectedMemberDetail.full_name}.`
+                              );
+                              setAdminDeletionPanel(null);
+                            } catch (err) {
+                              setAdminDeletionPanel((p) =>
+                                p ? { ...p, busy: false, error: err?.message || 'Could not send the deletion request.' } : p
+                              );
+                            }
+                          }}
+                          className="px-3.5 py-1.5 rounded-lg bg-[#DC2626] hover:bg-red-700 disabled:opacity-50 text-xs font-black text-white cursor-pointer"
+                        >
+                          {adminDeletionPanel.busy ? 'Sending…' : 'Send Deletion Request'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* ------------------------------------------------------------------
                       SUPER ADMIN — SIGN-IN PASSWORD
@@ -1895,6 +1974,8 @@ export function AdminConsoleView({
                     <input
                       type="text"
                       list="rbac-role-title-presets"
+                      readOnly={editingOtherSuperAdmin}
+                      title={editingOtherSuperAdmin ? "Another Super Admin's role cannot be changed" : undefined}
                       value={editMemberForm.role_title || ''}
                       onChange={(e) => {
                         const nextTitle = e.target.value;
@@ -2200,6 +2281,11 @@ export function AdminConsoleView({
                 />
 
                 {/* LOGIN CREDENTIALS & CHANGE PASSWORD SECTION */}
+                {editingOtherSuperAdmin ? (
+                  <div className="rounded-xl bg-slate-50/80 border border-slate-200/90 p-3.5 text-[11px] text-slate-600" data-sa-credentials-locked>
+                    Sign-in details (username, password and role) of another Super Admin can only be changed by them, from their own account.
+                  </div>
+                ) : (
                 <div className="rounded-xl bg-slate-50/80 border border-slate-200/90 p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
@@ -2323,6 +2409,7 @@ export function AdminConsoleView({
                     </div>
                   </div>
                 </div>
+                )}
 
                 {/* SUPER ADMIN ONLY: CRITICAL STOCK THRESHOLD RBAC PERMISSIONS */}
                 {viewerIsSuperAdmin && !isSuperAdminUser(editMemberForm) && (

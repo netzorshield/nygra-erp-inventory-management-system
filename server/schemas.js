@@ -828,7 +828,25 @@ const excelExportSchema = z
   .strip();
 
 // [method, path regex, schema]
+// Super Admin deletion requests (two-step approval). Passwords are length-capped only:
+// they are compared against the stored hash and never stored or echoed.
+const adminDeletionCreateSchema = z
+  .object({
+    target_admin_id: safePlainText(80, 1),
+    reason: optSafePlainText(500)
+  })
+  .strip();
+const adminDeletionApproveSchema = z
+  .object({ password: z.string().min(1, 'password is required').max(200) })
+  .strip();
+const adminDeletionNoteSchema = z.object({ note: optSafePlainText(500) }).strip();
+const userDeleteSchema = z.object({ reason: optSafePlainText(500) }).strip();
+
 const ROUTE_SCHEMAS = [
+  ['POST', /^\/api\/admin-deletion-requests\/?$/, adminDeletionCreateSchema],
+  ['POST', /^\/api\/admin-deletion-requests\/[^/]+\/approve\/?$/, adminDeletionApproveSchema],
+  ['POST', /^\/api\/admin-deletion-requests\/[^/]+\/(reject|cancel)\/?$/, adminDeletionNoteSchema],
+  ['DELETE', /^\/api\/users\/[^/]+\/?$/, userDeleteSchema],
   ['POST', /^\/api\/auth\/login\/?$/, loginSchema],
   ['POST', /^\/api\/users\/?$/, createUserSchema],
   ['PUT', /^\/api\/users\/[^/]+\/?$/, updateUserSchema],

@@ -96,6 +96,7 @@ import {
   applyRoleModuleLayoutToSidebar
 } from './utils/roleDashboardLayouts.js';
 import { UserAvatar } from './components/UserAvatar.jsx';
+import SuperAdminDeletionRequests from './components/SuperAdminDeletionRequests.jsx';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   apiUrl,
@@ -1122,10 +1123,16 @@ function AppWorkspace() {
     return json;
   };
 
-  const handleDeleteUser = async (userId) => {
+  // For a Super Admin target the server does NOT delete: it raises a two-step deletion
+  // request (202 + message) that the target must approve from their own account.
+  const handleDeleteUser = async (userId, reason = '') => {
     const res = await fetch(apiUrl(`/api/users/${userId}`), {
       method: 'DELETE',
-      headers: currentUser?.id ? { 'x-actor-user-id': currentUser.id, 'x-actor-id': currentUser.id } : {}
+      headers: {
+        'Content-Type': 'application/json',
+        ...(currentUser?.id ? { 'x-actor-user-id': currentUser.id, 'x-actor-id': currentUser.id } : {})
+      },
+      body: JSON.stringify(reason ? { reason } : {})
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -3215,6 +3222,15 @@ function AppWorkspace() {
             : 'px-3 sm:px-6 lg:px-8 max-w-7xl mx-auto'
             } pb-24 md:pb-12 pt-3 space-y-5 sm:space-y-6 print:px-0 print:py-0 print:max-w-none transition-all`}
         >
+          {/* Two-step Super Admin deletion: banner for the target, status card for the requester */}
+          <SuperAdminDeletionRequests
+            enabled={isCurrentUserSuperAdmin}
+            refreshKey={data}
+            onAccountDeleted={(message) => {
+              handleSignOut();
+              setSignedOutNotice(message || 'Your Super Admin account has been deleted. You have been signed out on every device.');
+            }}
+          />
           {canAccessReadOnlyVouchers && isReadOnlyVoucherNav(effectiveActiveNav) ? (
             <>
               {effectiveActiveNav === RO_ISSUED_PROD_NAV && (
