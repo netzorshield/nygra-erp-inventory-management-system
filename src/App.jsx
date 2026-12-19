@@ -1074,9 +1074,10 @@ function AppWorkspace() {
     });
     const json = await res.json().catch(() => ({}));
     if (res.ok && json.user) {
+      // Replace-or-append by id: a double submit or a replayed response must never list one person twice.
       setData((prev) => ({
         ...prev,
-        users: [...(prev.users || []), json.user]
+        users: [...(prev.users || []).filter((x) => x.id !== json.user.id), json.user]
       }));
     }
     await fetchBootstrap();

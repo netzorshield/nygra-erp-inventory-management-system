@@ -61,6 +61,9 @@ export function AddUserModal({ isOpen, onClose, units, subGodowns = [], onSave }
   const [tab, setTab] = React.useState('Basic Info');
   const [formError, setFormError] = React.useState('');
   const [submitting, setSubmitting] = React.useState(false);
+  // Synchronous guard: `submitting` only disables the button after the next render, so a fast
+  // double click / double Enter could still send the same new user twice.
+  const submitInFlight = React.useRef(false);
   const fileInputRef = React.useRef(null);
   const idDocInputRef = React.useRef(null);
   const idNumberInputRef = React.useRef(null);
@@ -157,11 +160,14 @@ export function AddUserModal({ isOpen, onClose, units, subGodowns = [], onSave }
       id_type: serializeStoredIdType(form.id_type, form.id_other_label),
       id_number: idValidation.normalizedNumber
     };
+    if (submitInFlight.current) return;
+    submitInFlight.current = true;
     setSubmitting(true);
     try {
       const result = await onSave(payload);
       if (result && result.error) {
         setFormError(result.error);
+        if (result.code === 'DUPLICATE_PHONE') setTab('Basic Info');
         return;
       }
       setForm(createInitialAddUserForm());
@@ -171,6 +177,7 @@ export function AddUserModal({ isOpen, onClose, units, subGodowns = [], onSave }
     } catch (err) {
       setFormError(err?.message || 'Failed to add user. Please try again.');
     } finally {
+      submitInFlight.current = false;
       setSubmitting(false);
     }
   };

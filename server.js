@@ -10986,7 +10986,12 @@ app.post('/api/auth/login', (req, res) => {
     const byName = allUsers.filter((u) => String(u.full_name || '').trim().toLowerCase() === lowerId);
     const matched =
       allUsers.find((u) => String(u.username || '').trim().toLowerCase() === lowerId) ||
-      allUsers.find(phoneMatches) ||
+      (() => {
+        // Older data can have two accounts on one phone number: use the one this password opens.
+        const byPhone = allUsers.filter(phoneMatches);
+        if (byPhone.length <= 1) return byPhone[0];
+        return byPhone.find((u) => u.password_hash && passwordMatches(String(rawPwd), u.password_hash)) || byPhone[0];
+      })() ||
       (byName.length === 1 ? byName[0] : null) ||
       (compactAlias === 'superadmin' ? allUsers.find((u) => u.id === 'USR-01') || allUsers.find((u) => isSuperAdminUser(u)) : null) ||
       (lowerId === 'admin'
@@ -11241,6 +11246,27 @@ app.get('/api/health', (req, res) => {
 });
 
 // Add New User (Matching Add New User 3-tab modal + Credentials)
+// One account per person: a phone number (compared on its last 10 digits, so "+91 98470 11223"
+// and "9847011223" are the same) may belong to only one active account. Phone numbers are also a
+// sign-in identifier, so two accounts on one number made sign-in ambiguous.
+function phoneKey(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+function findActivePhoneOwner(phone, exceptId = '') {
+  const key = phoneKey(phone);
+  if (key.length < 6) return null;
+  return (
+    db
+      .prepare('SELECT id, full_name, role_title, phone FROM users WHERE deleted_at IS NULL AND id != ?')
+      .all(String(exceptId || ''))
+      .find((u) => phoneKey(u.phone) === key) || null
+  );
+}
+function duplicatePhoneMessage(owner) {
+  return `This phone number is already registered to ${owner.full_name} (${owner.role_title || 'member'}). Each person can have only one account; edit that account instead of creating a new one.`;
+}
+
 app.post('/api/users', (req, res) => {
   try {
     const u = req.body || {};
@@ -11248,6 +11274,10 @@ app.post('/api/users', (req, res) => {
     const phone = String(u.phone || '').trim();
     if (!fullName || !phone) {
       return res.status(400).json({ error: 'Full Name and Phone Number are required.' });
+    }
+    const phoneOwner = findActivePhoneOwner(phone);
+    if (phoneOwner) {
+      return res.status(409).json({ success: false, error: duplicatePhoneMessage(phoneOwner), code: 'DUPLICATE_PHONE', existing_user_id: phoneOwner.id });
     }
     const id = genUniqueId('USR');
     const existingUsers = db.prepare('SELECT username FROM users').all();
@@ -11394,6 +11424,15 @@ app.put('/api/users/:id', (req, res) => {
         return res.status(400).json({ error: `Username "${cleaned}" is already assigned to another account.` });
       }
       nextUsername = cleaned;
+    }
+    if (u.phone !== undefined && phoneKey(u.phone) !== phoneKey(existing.phone)) {
+      if (!String(u.phone || '').trim()) {
+        return res.status(400).json({ error: 'Phone Number is required.' });
+      }
+      const phoneOwner = findActivePhoneOwner(u.phone, id);
+      if (phoneOwner) {
+        return res.status(409).json({ success: false, error: duplicatePhoneMessage(phoneOwner), code: 'DUPLICATE_PHONE', existing_user_id: phoneOwner.id });
+      }
     }
 
     if ((roleTitleChanged || roleCatChanged || unitIdChanged || unitNameChanged) && !actorIsSuperAdmin) {
@@ -17878,6 +17917,10 @@ function provisionSubGodownStaffMember({ godown, roleType, spec, actorId }) {
     const phone = String(spec.phone || '').trim();
     if (!fullName || !phone) {
       throw new Error(`${roleTitle}: Full Name and Phone Number are required.`);
+    }
+    const phoneOwner = findActivePhoneOwner(phone);
+    if (phoneOwner) {
+      throw new Error(`${roleTitle}: ${duplicatePhoneMessage(phoneOwner)}`);
     }
     const existingUsers = db.prepare('SELECT username FROM users').all();
     const usedUsernames = new Set(
