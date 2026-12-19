@@ -487,6 +487,40 @@ export function AdminConsoleView({
   };
   const countInGroup = (category) => users.filter((u) => memberGroupOf(u) === category).length;
 
+  // Accounts that look like the same person twice: same phone number (last 10 digits), or the same
+  // name in the same role. The server refuses new duplicates; this surfaces any that already exist
+  // so a Super Admin can keep one and remove the other.
+  const duplicateAccountGroups = React.useMemo(() => {
+    const phoneKeyOf = (p) => {
+      const d = String(p || '').replace(/\D/g, '');
+      return d.length >= 10 ? d.slice(-10) : d;
+    };
+    const buckets = new Map();
+    const add = (key, u, why) => {
+      if (!key) return;
+      const b = buckets.get(key) || { why, members: new Map() };
+      b.members.set(u.id, u);
+      buckets.set(key, b);
+    };
+    for (const u of users || []) {
+      const pk = phoneKeyOf(u.phone);
+      if (pk.length >= 6) add(`phone:${pk}`, u, 'same phone number');
+      const nk = `${String(u.full_name || '').trim().toLowerCase()}|${memberGroupOf(u)}`;
+      if (String(u.full_name || '').trim()) add(`name:${nk}`, u, 'same name and role');
+    }
+    const seen = new Set();
+    const groups = [];
+    for (const b of buckets.values()) {
+      if (b.members.size < 2) continue;
+      const ids = [...b.members.keys()].sort().join(',');
+      if (seen.has(ids)) continue;
+      seen.add(ids);
+      groups.push({ why: b.why, members: [...b.members.values()] });
+    }
+    return groups;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [users]);
+
   // Role directory cards: All Members, Super Admin, Admin, Purchase Manager, Production Team, Godown Managers, Godown In-Charge, Sub-Godown Staff
   const directoryGroups = [
     { title: 'All Members', category: 'ALL', count: users.length, icon: Users, color: 'bg-blue-50 text-blue-600' },
@@ -670,6 +704,33 @@ export function AdminConsoleView({
       {/* =====================================================================
           TAB 1: USER DIRECTORY & RBAC PERMISSIONS
          ===================================================================== */}
+      {adminTab === 'users' && !activeRoleGroup && duplicateAccountGroups.length > 0 && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950" data-duplicate-accounts={duplicateAccountGroups.length}>
+          <div className="flex items-center gap-2 font-bold text-[13px]">
+            <AlertTriangle className="w-4 h-4 text-amber-600" />
+            Possible duplicate accounts ({duplicateAccountGroups.length})
+          </div>
+          <p className="mt-1 text-amber-900/90">
+            These accounts look like the same person registered more than once. Keep one account per person and remove or
+            deactivate the others. New duplicates are now refused when an account is created or edited.
+          </p>
+          <ul className="mt-2 space-y-1.5">
+            {duplicateAccountGroups.map((g, i) => (
+              <li key={i} className="rounded-lg bg-white/70 border border-amber-200 px-2.5 py-1.5" data-duplicate-group>
+                <span className="font-semibold">{g.why}:</span>{' '}
+                {g.members.map((m, j) => (
+                  <span key={m.id}>
+                    {j > 0 && ' · '}
+                    {m.full_name} ({m.role_title || 'no role'}{m.username ? `, @${m.username}` : ''}
+                    {m.is_active === 0 ? ', deactivated' : ''})
+                  </span>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {adminTab === 'users' && !activeRoleGroup && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {directoryGroups.map((g, idx) => {
