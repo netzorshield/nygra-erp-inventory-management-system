@@ -1545,7 +1545,7 @@ export default function BrandAndProductMasterView({
                       <label className="block text-[10px] font-bold text-slate-600 mb-0.5">Pack Size *</label>
                       <input
                         type="number"
-                        step="0.05"
+                        step="any"
                         min="0.05"
                         required
                         value={editorModal.pack_size}
@@ -1583,7 +1583,7 @@ export default function BrandAndProductMasterView({
                       <input
                         type="number"
                         min={productRules.isRequired('unit_mrp') ? '1' : '0'}
-                        step="1"
+                        step="any"
                         required={productRules.isRequired('unit_mrp')}
                         readOnly={productRules.isReadOnly('unit_mrp')}
                         value={editorModal.unit_mrp}
@@ -1600,7 +1600,7 @@ export default function BrandAndProductMasterView({
                       <input
                         type="number"
                         min="10"
-                        step="100"
+                        step="any"
                         required={productRules.isRequired('standard_batch_size')}
                         readOnly={productRules.isReadOnly('standard_batch_size')}
                         value={editorModal.standard_batch_size}
@@ -1636,7 +1636,7 @@ export default function BrandAndProductMasterView({
                       </label>
                       <input
                         type="number"
-                        step="0.5"
+                        step="any"
                         min="0"
                         required={productRules.isRequired('damage_buffer_pct')}
                         readOnly={productRules.isReadOnly('damage_buffer_pct')}
@@ -1650,7 +1650,7 @@ export default function BrandAndProductMasterView({
                       <label className="block text-[10px] font-bold text-amber-800 mb-0.5">Sample Diff %</label>
                       <input
                         type="number"
-                        step="0.5"
+                        step="any"
                         min="0"
                         value={editorModal.sample_buffer_pct}
                         onChange={(e) => setEditorModal((p) => ({ ...p, sample_buffer_pct: Number(e.target.value || 0) }))}
@@ -1750,7 +1750,7 @@ export default function BrandAndProductMasterView({
                         <div className="sm:col-span-3">
                           <input
                             type="number"
-                            step="0.1"
+                            step="any"
                             min="0"
                             value={row.qtyPerBaseBatch}
                             onChange={(e) =>
@@ -1891,8 +1891,8 @@ export default function BrandAndProductMasterView({
                         <div className="sm:col-span-3 flex items-center gap-1">
                           <input
                             type="number"
-                            step="0.25"
-                            min="0.1"
+                            step="any"
+                            min="0"
                             value={row.ratioPerUnit}
                             onChange={(e) =>
                               setEditorModal((p) => ({
@@ -2163,7 +2163,7 @@ export default function BrandAndProductMasterView({
                     <input
                       type="number"
                       min="1"
-                      step="100"
+                      step="any"
                       value={issueModal.batchVolume}
                       onChange={(e) => setIssueModal((p) => ({ ...p, batchVolume: Math.max(1, Number(e.target.value || 1)) }))}
                       className="w-full rounded-lg border border-blue-300 bg-white px-2.5 py-1.5 text-xs font-mono font-black text-[#1D4ED8]"
@@ -2173,7 +2173,7 @@ export default function BrandAndProductMasterView({
                     <label className="block text-[10px] font-bold text-rose-700 mb-0.5">Damage Buffer %</label>
                     <input
                       type="number"
-                      step="0.5"
+                      step="any"
                       min="0"
                       value={issueModal.damagePct}
                       onChange={(e) => setIssueModal((p) => ({ ...p, damagePct: Math.max(0, Number(e.target.value || 0)) }))}
@@ -2184,7 +2184,7 @@ export default function BrandAndProductMasterView({
                     <label className="block text-[10px] font-bold text-amber-800 mb-0.5">Sample Diff %</label>
                     <input
                       type="number"
-                      step="0.5"
+                      step="any"
                       min="0"
                       value={issueModal.samplePct}
                       onChange={(e) => setIssueModal((p) => ({ ...p, samplePct: Math.max(0, Number(e.target.value || 0)) }))}
