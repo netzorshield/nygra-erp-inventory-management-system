@@ -2423,7 +2423,9 @@ db.prepare(`
 db.exec(`
   DELETE FROM users 
   WHERE id NOT IN ('USR-01', 'USR-02', 'USR-11', 'USR-12', 'USR-14', 'USR-15', 'USR-16', 'USR-17', 'USR-18', 'USR-19') 
-    AND id NOT LIKE 'USR-%';
+    AND id NOT LIKE 'USR-%'
+    -- Never a Super Admin: the database refuses to hard-delete an active one (see users_super_admin_no_hard_delete)
+    AND NOT (lower(COALESCE(role_title, '')) LIKE '%super admin%' OR lower(COALESCE(role_title, '')) LIKE '%managing director%' OR lower(COALESCE(role_category, '')) LIKE '%super admin%');
 
   CREATE TABLE IF NOT EXISTS production_vouchers (
     id TEXT PRIMARY KEY,
@@ -11344,6 +11346,41 @@ app.put('/api/users/:id', (req, res) => {
     const actorRow = actorId ? db.prepare('SELECT * FROM users WHERE id = ?').get(String(actorId)) : null;
     const actorIsSuperAdmin = Boolean(actorRow && isSuperAdminUser(actorRow));
 
+    // Prevent Mass-Assignment Privilege Escalation (CWE-915): only Super Admin may alter role_title, role_category, or unit_id.
+    // NULL and '' are the same value here, so re-saving an untouched form is never read as a change.
+    const sameText = (a, b) => String(a ?? '') === String(b ?? '');
+    const roleTitleChanged = u.role_title !== undefined && !sameText(u.role_title, existing.role_title);
+    const roleCatChanged = u.role_category !== undefined && !sameText(u.role_category, existing.role_category);
+    const unitIdChanged = u.unit_id !== undefined && !sameText(u.unit_id, existing.unit_id);
+    // unit_name also drives RBAC team resolution (e.g. "Production Department"), so it is privileged too
+    const unitNameChanged = u.unit_name !== undefined && !sameText(u.unit_name, existing.unit_name);
+
+    // Super Admin peer protection: nobody but the Super Admin themselves (signed in to their own
+    // account, no Hyper Jump) may change a Super Admin's role, unit or threshold permissions.
+    // Checked before anything else so every such attempt, by any account, is logged.
+    if (isSuperAdminPeerProtected(req, existing)) {
+      const scopeAttempt = u.threshold_scope !== undefined && !sameText(u.threshold_scope, existing.threshold_scope) && String(u.threshold_scope) !== 'GLOBAL';
+      const editFlagAttempt = u.can_edit_thresholds !== undefined && (u.can_edit_thresholds ? 1 : 0) !== Number(existing.can_edit_thresholds || 0) && !u.can_edit_thresholds;
+      const changed = [
+        roleTitleChanged && 'role_title',
+        roleCatChanged && 'role_category',
+        unitIdChanged && 'unit_id',
+        unitNameChanged && 'unit_name',
+        scopeAttempt && 'threshold_scope',
+        editFlagAttempt && 'can_edit_thresholds'
+      ].filter(Boolean);
+      if (changed.length) {
+        const roleAttempt = roleTitleChanged || roleCatChanged;
+        return denySuperAdminPeerChange(req, res, existing, {
+          attemptedChange: roleAttempt ? 'ROLE' : (unitIdChanged || unitNameChanged) ? 'UNIT' : 'PERMISSIONS',
+          attemptedRole: roleAttempt
+            ? [u.role_title ?? existing.role_title, u.role_category ?? existing.role_category].filter((x) => x != null && x !== '').join(' / ')
+            : '',
+          reason: `Fields: ${changed.join(', ')}`
+        });
+      }
+    }
+
     // Only the user themselves or a Super Admin may edit a profile
     if (actorRow && !actorIsSuperAdmin && actorRow.id !== id) {
       return res.status(403).json({ error: 'Forbidden: You can only edit your own user profile unless you are a Super Admin.' });
@@ -11359,12 +11396,6 @@ app.put('/api/users/:id', (req, res) => {
       nextUsername = cleaned;
     }
 
-    // Prevent Mass-Assignment Privilege Escalation (CWE-915): only Super Admin may alter role_title, role_category, or unit_id
-    const roleTitleChanged = u.role_title !== undefined && String(u.role_title) !== String(existing.role_title);
-    const roleCatChanged = u.role_category !== undefined && String(u.role_category) !== String(existing.role_category);
-    const unitIdChanged = u.unit_id !== undefined && String(u.unit_id) !== String(existing.unit_id);
-    // unit_name also drives RBAC team resolution (e.g. "Production Department"), so it is privileged too
-    const unitNameChanged = u.unit_name !== undefined && String(u.unit_name) !== String(existing.unit_name);
     if ((roleTitleChanged || roleCatChanged || unitIdChanged || unitNameChanged) && !actorIsSuperAdmin) {
       return res.status(403).json({ error: 'Forbidden: Only Super Admin accounts can modify user roles, units, or privilege levels.' });
     }
@@ -11386,11 +11417,25 @@ app.put('/api/users/:id', (req, res) => {
         role_title: u.role_title !== undefined ? u.role_title : existing.role_title,
         role_category: u.role_category !== undefined ? u.role_category : existing.role_category
       });
+    const attemptedRoleLabel = [u.role_title ?? existing.role_title, u.role_category ?? existing.role_category]
+      .filter((x) => x != null && x !== '')
+      .join(' / ');
     if (losesSuperAdmin) {
       if (countActiveSuperAdmins() <= 1) {
-        return res.status(409).json({ error: 'This is the last Super Admin account, so its Super Admin role cannot be removed.', code: 'LAST_SUPER_ADMIN' });
+        return denySuperAdminPeerChange(req, res, existing, {
+          attemptedChange: 'SELF_DEMOTION',
+          attemptedRole: attemptedRoleLabel,
+          reason: 'Would leave the ERP without an active Super Admin',
+          message: 'Action denied: This is the last active Super Admin account, so its Super Admin role cannot be removed.',
+          code: 'LAST_SUPER_ADMIN'
+        });
       }
       if (!u.current_password || !passwordMatches(String(u.current_password), existing.password_hash)) {
+        logSuperAdminProtectionBlock(req, existing, {
+          attemptedChange: 'SELF_DEMOTION',
+          attemptedRole: attemptedRoleLabel,
+          reason: u.current_password ? 'Wrong current password' : 'Current password not supplied'
+        });
         return res.status(400).json({ error: 'Enter your current password to remove the Super Admin role from your account.', code: 'CURRENT_PASSWORD_REQUIRED' });
       }
     }
@@ -11455,6 +11500,13 @@ app.put('/api/users/:id', (req, res) => {
       nextIdNumber = editIdCheck.normalizedNumber || null;
     }
 
+    // A Super Admin changing their OWN role passed every check above; tell the database guard
+    // (users_super_admin_role_immutable) that this one change is allowed. Same transaction.
+    const grantSelfRoleChange = (roleTitleChanged || roleCatChanged) && isSuperAdminUser(existing) && !isSuperAdminPeerProtected(req, existing);
+    if (grantSelfRoleChange) {
+      db.prepare('INSERT OR REPLACE INTO sa_role_change_grants (user_id, granted_by, created_at) VALUES (?, ?, ?)')
+        .run(id, String(req.auth?.user?.id || ''), new Date().toISOString());
+    }
     db.prepare(`
       UPDATE users
       SET full_name = ?, phone = ?, place = ?, role_title = ?, role_category = ?,
@@ -11486,6 +11538,7 @@ app.put('/api/users/:id', (req, res) => {
       sanitizeCustomFieldsJson(u.custom_fields, existing.custom_fields_json || '{}'),
       id
     );
+    if (grantSelfRoleChange) db.prepare('DELETE FROM sa_role_change_grants WHERE user_id = ?').run(id);
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
     // Privilege change: invalidate every access token of the target user immediately (all devices).
@@ -11517,6 +11570,15 @@ app.put('/api/users/:id', (req, res) => {
     }
     res.json({ success: true, user: sanitizeUser(updated), passwordChanged: requestedNewPwd.length > 0 });
   } catch (err) {
+    if (isDbSuperAdminGuardError(err)) {
+      // The database guard caught a Super Admin role change the checks above did not.
+      const target = db.prepare('SELECT * FROM users WHERE id = ?').get(String(req.params.id));
+      return denySuperAdminPeerChange(req, res, target || { id: req.params.id }, {
+        attemptedChange: 'ROLE',
+        attemptedRole: [req.body?.role_title, req.body?.role_category].filter(Boolean).join(' / '),
+        reason: 'Refused by the database guard'
+      });
+    }
     res.status(400).json({ success: false, error: err?.message || 'Failed to update user' });
   }
 });
@@ -11530,7 +11592,7 @@ function crossSuperAdminTakeoverProblem(req, targetRow, { passwordChange = false
   const sessionId = String(req.auth?.user?.id || '');
   if (sessionId && sessionId === String(targetRow.id) && !req.auth?.impersonating) return '';
   if (passwordChange) return "Another Super Admin's password cannot be reset. They must change it themselves from their own account.";
-  if (roleChange) return "Another Super Admin's role cannot be changed. To remove them, raise a deletion request they must approve.";
+  if (roleChange) return SA_PEER_PROTECTION_DENIED;
   if (usernameChange) return "Another Super Admin's username cannot be changed.";
   return '';
 }
@@ -11978,8 +12040,11 @@ app.patch('/api/users/:id/status', (req, res) => {
 
   // Strict Policy Guard: Super Admin accounts cannot be deactivated or toggled
   if (isSuperAdminUser(existing)) {
-    return res.status(403).json({
-      error: 'Super Admin accounts are protected and cannot be activated or deactivated.'
+    return denySuperAdminPeerChange(req, res, existing, {
+      attemptedChange: 'ACCOUNT_STATUS',
+      attemptedRole: is_active === undefined ? 'toggle active' : (is_active ? 'activate' : 'deactivate'),
+      reason: 'Activate/deactivate of a Super Admin account',
+      message: 'Super Admin accounts are protected and cannot be activated or deactivated.'
     });
   }
 
@@ -12079,6 +12144,157 @@ for (const col of ['deleted_at TEXT', 'deleted_by TEXT']) {
 }
 // Boot code above re-activates every Super Admin row; a soft-deleted one must stay inactive.
 db.exec('UPDATE users SET is_active = 0 WHERE deleted_at IS NOT NULL AND is_active != 0');
+
+// =========================================================================
+// SUPER ADMIN ROLE IMMUTABILITY & PEER PROTECTION
+// A Super Admin's role, unit and permission overrides belong to that Super Admin alone. No
+// other account, including another Super Admin or a Super Admin acting through Hyper Jump,
+// may change them. Removing a Super Admin goes through the two-step deletion request instead.
+// Every blocked attempt is written to an append-only log (and the security audit), whoever
+// made it. The database refuses a role change on a Super Admin row too, unless the service
+// granted it for that one verified self-change (see sa_role_change_grants below).
+// =========================================================================
+const SA_PEER_PROTECTION_DENIED = "Action denied: You cannot modify or demote another Super Admin's role or permissions.";
+
+const SA_ROW_SQL = (alias) => `(
+    upper(trim(${alias}.id)) = 'USR-01'
+    OR lower(COALESCE(${alias}.role_title, '')) LIKE '%super admin%'
+    OR lower(COALESCE(${alias}.role_title, '')) LIKE '%managing director%'
+    OR lower(COALESCE(${alias}.role_category, '')) LIKE '%super admin%'
+  )`;
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS super_admin_protection_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor_id TEXT NOT NULL DEFAULT '',
+    actor_name TEXT NOT NULL DEFAULT '',
+    acting_as_id TEXT NOT NULL DEFAULT '',
+    target_admin_id TEXT NOT NULL DEFAULT '',
+    target_name TEXT NOT NULL DEFAULT '',
+    attempted_change TEXT NOT NULL DEFAULT '',
+    attempted_role TEXT NOT NULL DEFAULT '',
+    endpoint TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    ip_address TEXT NOT NULL DEFAULT '',
+    user_agent TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'blocked',
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS ix_sa_protection_target ON super_admin_protection_log(target_admin_id, created_at);
+  CREATE INDEX IF NOT EXISTS ix_sa_protection_actor ON super_admin_protection_log(actor_id, created_at);
+  CREATE TRIGGER IF NOT EXISTS super_admin_protection_log_no_update BEFORE UPDATE ON super_admin_protection_log
+  BEGIN SELECT RAISE(ABORT, 'super_admin_protection_log is append-only: records cannot be modified'); END;
+  CREATE TRIGGER IF NOT EXISTS super_admin_protection_log_no_delete BEFORE DELETE ON super_admin_protection_log
+  BEGIN SELECT RAISE(ABORT, 'super_admin_protection_log is append-only: records cannot be deleted'); END;
+
+  -- One-shot permission for a verified self-change of a Super Admin's own role. Written and
+  -- removed inside the same request transaction, so a row never outlives the request.
+  CREATE TABLE IF NOT EXISTS sa_role_change_grants (
+    user_id TEXT PRIMARY KEY,
+    granted_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+  DELETE FROM sa_role_change_grants;
+`);
+// Database-level guard: whatever code path issues it, an UPDATE that changes the role of a
+// Super Admin row aborts unless the service granted that exact change. Dropped and re-created
+// so the rule always matches the current definition of a Super Admin.
+db.exec(`
+  DROP TRIGGER IF EXISTS users_super_admin_role_immutable;
+  CREATE TRIGGER users_super_admin_role_immutable
+  BEFORE UPDATE OF role_title, role_category ON users
+  WHEN ${SA_ROW_SQL('OLD')}
+    AND (COALESCE(NEW.role_title, '') IS NOT COALESCE(OLD.role_title, '')
+      OR COALESCE(NEW.role_category, '') IS NOT COALESCE(OLD.role_category, ''))
+    AND NOT EXISTS (SELECT 1 FROM sa_role_change_grants g WHERE g.user_id = OLD.id)
+  BEGIN SELECT RAISE(ABORT, 'SUPER_ADMIN_ROLE_IMMUTABLE: a Super Admin role can only be changed by that Super Admin'); END;
+
+  DROP TRIGGER IF EXISTS users_super_admin_no_hard_delete;
+  CREATE TRIGGER users_super_admin_no_hard_delete
+  BEFORE DELETE ON users
+  WHEN OLD.deleted_at IS NULL AND ${SA_ROW_SQL('OLD')}
+  BEGIN SELECT RAISE(ABORT, 'SUPER_ADMIN_ROLE_IMMUTABLE: an active Super Admin can only be removed through an approved deletion request'); END;
+`);
+
+function isDbSuperAdminGuardError(err) {
+  return String(err?.message || '').includes('SUPER_ADMIN_ROLE_IMMUTABLE');
+}
+
+// True when this request may NOT change the given Super Admin's role or permissions: the
+// target is a Super Admin and the signed-in person is someone else, or is acting through
+// Hyper Jump (a Super Admin impersonating the target must not count as the target).
+function isSuperAdminPeerProtected(req, targetRow) {
+  if (!targetRow || !isSuperAdminUser(targetRow)) return false;
+  const sessionId = String(req.auth?.user?.id || '');
+  return !(sessionId && sessionId === String(targetRow.id) && !req.auth?.impersonating);
+}
+
+// Writes one blocked attempt to the append-only protection log, the security audit and the
+// activity log. Marks the request so the 4xx response that follows still commits the record.
+function logSuperAdminProtectionBlock(req, targetRow, { attemptedChange = 'ROLE', attemptedRole = '', reason = '' } = {}) {
+  const sessionUser = req.auth?.user || null;
+  const actingAs = req.auth?.actor || null;
+  const ip = String(req.ip || req.socket?.remoteAddress || '');
+  const ua = String(req.headers?.['user-agent'] || '').slice(0, 300);
+  const endpoint = `${req.method} ${String(req.originalUrl || req.path || '').split('?')[0]}`.slice(0, 200);
+  const nowIso = new Date().toISOString();
+  if (req.res?.locals) req.res.locals.commitOnErrorStatus = true;
+  try {
+    db.prepare(`
+      INSERT INTO super_admin_protection_log (
+        actor_id, actor_name, acting_as_id, target_admin_id, target_name, attempted_change,
+        attempted_role, endpoint, reason, ip_address, user_agent, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'blocked', ?)
+    `).run(
+      String(sessionUser?.id || 'ANONYMOUS'),
+      String(sessionUser?.full_name || ''),
+      actingAs && sessionUser && actingAs.id !== sessionUser.id ? String(actingAs.id) : '',
+      String(targetRow?.id || ''),
+      String(targetRow?.full_name || ''),
+      String(attemptedChange || '').slice(0, 60),
+      String(attemptedRole ?? '').slice(0, 200),
+      endpoint,
+      String(reason || '').slice(0, 500),
+      ip,
+      ua,
+      nowIso
+    );
+  } catch (err) {
+    console.error('[sa-protection] could not write the protection log:', err?.message || err);
+  }
+  const summary = `Blocked ${attemptedChange} change on Super Admin "${targetRow?.full_name || targetRow?.id}" by ${sessionUser?.full_name || sessionUser?.id || 'an unauthenticated caller'}` +
+    (attemptedRole ? ` (attempted role: ${String(attemptedRole).slice(0, 120)})` : '') + (reason ? `: ${reason}` : '');
+  writeAuthSecurityAudit({
+    eventType: 'SUPER_ADMIN_CHANGE_BLOCKED',
+    identifier: String(targetRow?.id || ''),
+    userId: String(sessionUser?.id || ''),
+    username: String(sessionUser?.username || ''),
+    roleTitle: String(sessionUser?.role_title || ''),
+    tier: sessionUser ? security.tierOf(sessionUser) : '',
+    ipAddress: ip || 'local',
+    userAgent: ua,
+    outcome: 'BLOCKED',
+    reason: summary.slice(0, 500)
+  });
+  writeSystemAuditLog({
+    userId: sessionUser?.id || 'ANONYMOUS',
+    userName: sessionUser?.full_name || 'Unknown',
+    roleTitle: sessionUser?.role_title || '',
+    unitName: sessionUser?.unit_name || 'Corporate HQ',
+    actionType: 'SUPER_ADMIN_CHANGE_BLOCKED',
+    moduleName: 'User Accounts & Access',
+    recordRef: String(targetRow?.id || ''),
+    description: summary.slice(0, 1000),
+    ipAddress: ip || undefined
+  });
+}
+
+// Logs the attempt and answers 403. Returns true so callers can `return denySuperAdminPeerChange(...)`.
+function denySuperAdminPeerChange(req, res, targetRow, { attemptedChange = 'ROLE', attemptedRole = '', reason = '', message = SA_PEER_PROTECTION_DENIED, code = 'SUPER_ADMIN_PROTECTED' } = {}) {
+  logSuperAdminProtectionBlock(req, targetRow, { attemptedChange, attemptedRole, reason });
+  res.status(403).json({ success: false, error: message, code });
+  return true;
+}
 
 function isActiveSuperAdminRow(u) {
   return Boolean(u && !u.deleted_at && isSuperAdminUser(u));
@@ -13255,12 +13471,24 @@ app.get('/api/permissions/:userId', (req, res) => {
 });
 
 app.put('/api/permissions/:userId', (req, res) => {
+  const targetUserId = String(req.params.userId || '').trim();
+  const targetRow = targetUserId ? db.prepare('SELECT * FROM users WHERE id = ?').get(targetUserId) : null;
+  // Peer protection first, so attempts by ANY account on a Super Admin's permissions are logged.
+  if (targetRow && !targetRow.deleted_at && isSuperAdminPeerProtected(req, targetRow)) {
+    return denySuperAdminPeerChange(req, res, targetRow, {
+      attemptedChange: 'PERMISSIONS',
+      attemptedRole: req.body?.override_enabled ? 'granular override: enabled' : 'granular override: disabled',
+      reason: 'Granular permission matrix update'
+    });
+  }
   const actor = requireSuperAdminActor(req, res);
   if (!actor) return;
 
-  const targetUserId = String(req.params.userId || '').trim();
   if (!targetUserId) {
     return res.status(400).json({ success: false, error: 'Missing target user ID.' });
+  }
+  if (!targetRow || targetRow.deleted_at) {
+    return res.status(404).json({ success: false, error: 'User not found' });
   }
 
   const overrideEnabled = req.body?.override_enabled ? 1 : 0;
@@ -13300,10 +13528,18 @@ app.put('/api/permissions/:userId', (req, res) => {
 });
 
 app.delete('/api/permissions/:userId', (req, res) => {
+  const targetUserId = String(req.params.userId || '').trim();
+  const targetRow = targetUserId ? db.prepare('SELECT * FROM users WHERE id = ?').get(targetUserId) : null;
+  if (targetRow && !targetRow.deleted_at && isSuperAdminPeerProtected(req, targetRow)) {
+    return denySuperAdminPeerChange(req, res, targetRow, {
+      attemptedChange: 'PERMISSIONS',
+      attemptedRole: 'reset to role baseline',
+      reason: 'Granular permission matrix reset'
+    });
+  }
   const actor = requireSuperAdminActor(req, res);
   if (!actor) return;
 
-  const targetUserId = String(req.params.userId || '').trim();
   db.prepare('DELETE FROM user_granular_permissions WHERE user_id = ?').run(targetUserId);
   security.bumpTokenVersion(targetUserId, { reason: 'permissions_reset' });
   res.json({ success: true, resetUserId: targetUserId, resetBy: actor.full_name || 'Super Admin' });
@@ -18042,6 +18278,20 @@ app.post('/api/sub-godowns', (req, res) => {
       godownId = `SG-${slug}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
     }
 
+    // An initial Manager/In-Charge "assign" must never rewrite a Super Admin's role: refuse and log it.
+    for (const [slot, label] of [['manager', 'Sub-Godown Manager'], ['inCharge', 'Sub-Godown In-Charge']]) {
+      const spec = req.body?.[slot];
+      if (spec?.mode !== 'assign' || !spec.existingUserId) continue;
+      const saTarget = db.prepare('SELECT * FROM users WHERE id = ?').get(String(spec.existingUserId));
+      if (saTarget && !saTarget.deleted_at && isSuperAdminUser(saTarget)) {
+        return denySuperAdminPeerChange(req, res, saTarget, {
+          attemptedChange: 'ROLE',
+          attemptedRole: `${label} / ${name}`,
+          reason: 'Sub-Godown creation with a Super Admin as initial staff'
+        });
+      }
+    }
+
     const now = new Date().toISOString();
     const location = String(req.body?.location || '').trim();
     const status = req.body?.status === 'Inactive' ? 'Inactive' : 'Active';
@@ -18191,6 +18441,19 @@ app.post('/api/sub-godowns/:godownId/assign-staff', (req, res) => {
     const action = req.body?.action;
     const roleType = req.body?.roleType === 'incharge' ? 'incharge' : 'manager';
     let affectedUser = null;
+
+    // Assigning or unassigning would rewrite a Super Admin's role/unit (or deactivate them): refuse and log it.
+    if (action === 'assign' || action === 'unassign') {
+      const saTarget = db.prepare('SELECT * FROM users WHERE id = ?').get(String(req.body?.userId || '').trim());
+      if (saTarget && !saTarget.deleted_at && isSuperAdminUser(saTarget)) {
+        return denySuperAdminPeerChange(req, res, saTarget, {
+          attemptedChange: action === 'assign' ? 'ROLE' : 'UNIT',
+          attemptedRole: action === 'assign' ? `${roleType === 'incharge' ? 'Sub-Godown In-Charge' : 'Sub-Godown Manager'} / ${godown.name}` : 'Unassigned',
+          reason: `Sub-Godown staff ${action}`,
+          message: action === 'assign' ? SA_PEER_PROTECTION_DENIED : 'Action denied: a Super Admin account cannot be unassigned or deactivated as Sub-Godown staff.'
+        });
+      }
+    }
 
     txBegin();
     try {

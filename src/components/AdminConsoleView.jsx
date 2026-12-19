@@ -46,6 +46,7 @@ import { FG_ITEMS_FULL, CH_ITEMS_FULL, PK_ITEMS_FULL } from '../data/nygraFullWo
 import GranularPermissionsManager from './GranularPermissionsManager.jsx';
 import { canExportCsv } from '../utils/granularPermissions.js';
 import { sendAdminDeletionRequest } from './SuperAdminDeletionRequests.jsx';
+import { SuperAdminRoleLockNotice, SA_ROLE_PROTECTED_TOOLTIP } from './SuperAdminRoleLock.jsx';
 import { downloadCsvChunked, maskSensitiveIdentifier } from '../utils/secureExportUtils.js';
 import {
   GOVERNMENT_ID_TYPES,
@@ -225,6 +226,10 @@ export function AdminConsoleView({
   // Another Super Admin's sign-in details and role are theirs alone (the server enforces this too).
   const editingOtherSuperAdmin = Boolean(
     editMemberForm && isSuperAdminUser(selectedMemberDetail) && editMemberForm.id !== currentUser?.id
+  );
+  // Viewing (not editing) another Super Admin's profile: their role and permissions are read-only.
+  const viewingOtherSuperAdmin = Boolean(
+    selectedMemberDetail && isSuperAdminUser(selectedMemberDetail) && selectedMemberDetail.id !== currentUser?.id
   );
   const [adminDeletionPanel, setAdminDeletionPanel] = React.useState(null); // { reason, busy, error }
   const adminDeletionInFlight = React.useRef(false);
@@ -1507,6 +1512,8 @@ export function AdminConsoleView({
                   );
                 })()}
 
+                {viewingOtherSuperAdmin && <SuperAdminRoleLockNotice />}
+
                 {/* Bottom Action Buttons: Activate/Deactivate (Non-Super-Admin Only) + Edit Profile & Delete User */}
                 <div className="space-y-2.5 pt-2 border-t border-slate-100">
                   {!isSuperAdminUser(selectedMemberDetail) && (
@@ -1984,6 +1991,7 @@ export function AdminConsoleView({
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
                   />
                 </div>
+                {editingOtherSuperAdmin && <SuperAdminRoleLockNotice />}
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1993,7 +2001,10 @@ export function AdminConsoleView({
                       type="text"
                       list="rbac-role-title-presets"
                       readOnly={editingOtherSuperAdmin}
-                      title={editingOtherSuperAdmin ? "Another Super Admin's role cannot be changed" : undefined}
+                      disabled={editingOtherSuperAdmin}
+                      aria-readonly={editingOtherSuperAdmin || undefined}
+                      data-sa-locked-field={editingOtherSuperAdmin ? 'role_title' : undefined}
+                      title={editingOtherSuperAdmin ? SA_ROLE_PROTECTED_TOOLTIP : undefined}
                       value={editMemberForm.role_title || ''}
                       onChange={(e) => {
                         const nextTitle = e.target.value;
@@ -2007,7 +2018,7 @@ export function AdminConsoleView({
                           ...(isSg ? { role_category: 'Sub-Godown Staff' } : {})
                         });
                       }}
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                     />
                     <datalist id="rbac-role-title-presets">
                       <option value="Purchase Manager" />
@@ -2044,7 +2055,11 @@ export function AdminConsoleView({
                     </label>
                     <select
                       value={editMemberForm.unit_id || ''}
+                      disabled={editingOtherSuperAdmin}
+                      data-sa-locked-field={editingOtherSuperAdmin ? 'unit_id' : undefined}
+                      title={editingOtherSuperAdmin ? SA_ROLE_PROTECTED_TOOLTIP : undefined}
                       onChange={(e) => {
+                        if (editingOtherSuperAdmin) return;
                         const unitMap = {
                           'U-HQ-EXEC': 'Headquarters & Executive Office',
                           'U-GODOWN-FG': 'Main Godown — Finished Goods (FG)',
@@ -2062,7 +2077,7 @@ export function AdminConsoleView({
                           unit_name: matchedSub?.name || unitMap[nextId] || editMemberForm.unit_name || nextId
                         });
                       }}
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs bg-white"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs bg-white disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                     >
                       <optgroup label="Core Units &amp; Departments">
                         <option value="U-HQ-EXEC">U-HQ-EXEC — Executive HQ</option>
@@ -2106,10 +2121,14 @@ export function AdminConsoleView({
                     <input
                       type="text"
                       value={editMemberForm.role_category || ''}
+                      readOnly={editingOtherSuperAdmin}
+                      disabled={editingOtherSuperAdmin}
+                      data-sa-locked-field={editingOtherSuperAdmin ? 'role_category' : undefined}
+                      title={editingOtherSuperAdmin ? SA_ROLE_PROTECTED_TOOLTIP : undefined}
                       onChange={(e) =>
                         setEditMemberForm({ ...editMemberForm, role_category: e.target.value })
                       }
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                     />
                   </div>
                 </div>
