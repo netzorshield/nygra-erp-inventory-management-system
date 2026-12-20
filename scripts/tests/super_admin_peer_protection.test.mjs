@@ -88,14 +88,20 @@ const thr = await call(sa1, 'PUT', `/api/users/${B.id}`, { threshold_scope: 'ch'
 check('reducing a peer\'s threshold permissions -> 403', denied(thr), JSON.stringify(thr.json));
 check('... logged as PERMISSIONS', lastLog(B.id)?.attempted_change === 'PERMISSIONS');
 
-// Harmless edits must still work, and re-saving an untouched form is not a "change".
+// A peer Super Admin's account is read-only as a whole: even non-privileged fields are refused...
 const same = await call(sa1, 'PUT', `/api/users/${B.id}`, {
   full_name: before.full_name, role_title: before.role_title, role_category: before.role_category,
   unit_id: before.unit_id, unit_name: before.unit_name, place: 'Kochi'
 });
-check('editing a peer\'s non-privileged fields (role fields unchanged) still works', same.status === 200, JSON.stringify(same.json));
-const nullCat = db.prepare('SELECT role_category FROM users WHERE id = ?').get(B.id);
-check('sanity: place updated', userRow(B.id).place === 'Kochi' && nullCat);
+check('editing a peer\'s non-privileged fields -> 403 (peer accounts are read-only)', same.status === 403 && same.json.code === 'SUPER_ADMIN_PROTECTED', JSON.stringify(same.json));
+check('... logged as PROFILE', lastLog(B.id)?.attempted_change === 'PROFILE');
+check('sanity: place unchanged', userRow(B.id).place !== 'Kochi');
+// ...but re-saving an untouched form is not a "change".
+const untouched = await call(sa1, 'PUT', `/api/users/${B.id}`, {
+  full_name: before.full_name, role_title: before.role_title, role_category: before.role_category,
+  unit_id: before.unit_id, unit_name: before.unit_name, place: before.place
+});
+check('re-saving a peer\'s untouched profile is not a change (200)', untouched.status === 200, JSON.stringify(untouched.json));
 
 // ---------------------------------------------------------------- 2. Hyper Jump does not count as "self"
 const asB = await call(sa1, 'PUT', `/api/users/${B.id}`, { role_title: 'Store Assistant', role_category: 'Production Team', current_password: B.pw }, { 'x-actor-user-id': B.id });

@@ -4,6 +4,7 @@ import { Lock } from 'lucide-react';
 // Shown wherever one Super Admin looks at another Super Admin's role or permissions. The server
 // enforces the same rule (403 SUPER_ADMIN_PROTECTED) and logs every blocked attempt.
 export const SA_ROLE_PROTECTED_TOOLTIP = 'Super Admin role is protected and cannot be modified by other Super Admins.';
+export const SA_PEER_ACCOUNT_PROTECTED = 'Protected: Peer Super Admin accounts cannot be edited.';
 export const SA_PEER_PROTECTION_DENIED = "Action denied: You cannot modify or demote another Super Admin's role or permissions.";
 
 export function SuperAdminRoleLockNotice({ className = '', compact = false }) {
@@ -20,8 +21,8 @@ export function SuperAdminRoleLockNotice({ className = '', compact = false }) {
       <div>
         <div className="font-bold">Protected Super Admin · read-only</div>
         <div className="text-indigo-800/90">
-          {SA_ROLE_PROTECTED_TOOLTIP} Only this Super Admin can change their own role or permissions. To remove them, use
-          Request Deletion — they must approve it.
+          {SA_PEER_ACCOUNT_PROTECTED} Their profile, role, permissions, status and password can only be changed by them,
+          from their own account. To remove them, use Request Deletion — they must approve it.
         </div>
       </div>
     </div>

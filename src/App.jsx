@@ -133,6 +133,7 @@ const createEmptyErpData = () => ({
 });
 import { SystemConfigProvider, useSystemConfig } from './context/SystemConfigContext.jsx';
 import PasswordInput from './components/PasswordInput.jsx';
+import ForcedPasswordChange from './components/ForcedPasswordChange.jsx';
 
 const FG_LEDGER_NAV_TO_SUBTAB = {
   'fg-ledger-fg-ledger': 'ledger',
@@ -1156,6 +1157,18 @@ function AppWorkspace() {
       await fetchBootstrap();
     }
     return res.ok;
+  };
+
+  // Account status: 'active' | 'inactive' | 'suspended' (+ reason). Returns the server's answer.
+  const handleSetUserStatus = async (userId, status, reason = '') => {
+    const res = await fetch(apiUrl(`/api/users/${userId}/status`), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status, reason })
+    });
+    const json = await res.json().catch(() => ({}));
+    if (res.ok) await fetchBootstrap();
+    return { ...json, ok: res.ok, error: res.ok ? '' : json.error || 'Could not change the account status.' };
   };
 
   const handleBroadcast = async (bPayload) => {
@@ -2347,6 +2360,12 @@ function AppWorkspace() {
 
   const effectiveSidebarCollapsed = isMobileMenuOpen ? false : isSidebarCollapsed;
   const mobileBottomNavItems = sidebarItems.slice(0, 4);
+
+  // A Super Admin set this account's password and asked for it to be replaced: nothing else is
+  // usable until it is (the server refuses other writes with PASSWORD_CHANGE_REQUIRED).
+  if (Number(authenticatedUser?.must_change_password) === 1) {
+    return <ForcedPasswordChange user={authenticatedUser} onDone={fetchBootstrap} onSignOut={handleSignOut} />;
+  }
 
   return (
     <div className="min-h-dvh w-full max-w-full overflow-x-clip flex bg-[#F8FAFC] text-slate-900 print:bg-white">
@@ -3667,6 +3686,7 @@ function AppWorkspace() {
                   onUpdateUser={handleUpdateUser}
                   onDeleteUser={handleDeleteUser}
                   onToggleUserStatus={handleToggleUserStatus}
+                  onSetUserStatus={handleSetUserStatus}
                   onSaveStockThreshold={handleSaveStockThreshold}
                 />
               )}
