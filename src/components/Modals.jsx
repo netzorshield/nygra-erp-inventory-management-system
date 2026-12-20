@@ -21,11 +21,15 @@ import {
   validateIdProof
 } from '../utils/idProofUtils.js';
 import { DynamicCustomFields, useFormRules } from '../context/SystemConfigContext.jsx';
+import { userFormProblem } from '../utils/userAccountRules.js';
 
 const createInitialAddUserForm = () => ({
   full_name: '',
+  email: '',
+  employee_id: '',
   username: '',
   password: '',
+  must_change_password: true,
   dob: '',
   country_code: 'IN +91',
   phone: '',
@@ -148,6 +152,12 @@ export function AddUserModal({ isOpen, onClose, units, subGodowns = [], onSave }
       setTab('Basic Info');
       return;
     }
+    const sharedProblem = userFormProblem(form, { mode: 'create' });
+    if (sharedProblem) {
+      setFormError(sharedProblem);
+      setTab('Basic Info');
+      return;
+    }
     const ruleError = userRules.validate(form, form.custom_fields || {});
     if (ruleError) {
       setFormError(ruleError);
@@ -167,7 +177,7 @@ export function AddUserModal({ isOpen, onClose, units, subGodowns = [], onSave }
       const result = await onSave(payload);
       if (result && result.error) {
         setFormError(result.error);
-        if (result.code === 'DUPLICATE_PHONE') setTab('Basic Info');
+        if (['DUPLICATE_PHONE', 'DUPLICATE_EMAIL', 'DUPLICATE_EMPLOYEE_ID'].includes(result.code)) setTab('Basic Info');
         return;
       }
       setForm(createInitialAddUserForm());
@@ -319,6 +329,40 @@ export function AddUserModal({ isOpen, onClose, units, subGodowns = [], onSave }
                       value={form.password}
                       onChange={(e) => setForm({ ...form, password: e.target.value })}
                       className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2 text-sm focus:bg-white focus:border-blue-800 focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <label className="mt-2 flex items-start gap-2 text-[11px] text-slate-700 cursor-pointer" data-create-force-change>
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={Boolean(form.must_change_password)}
+                    onChange={(e) => setForm({ ...form, must_change_password: e.target.checked })}
+                  />
+                  <span>Require a new password at first sign-in (the initial password works once).</span>
+                </label>
+
+                <div className="grid grid-cols-2 gap-3 mt-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Email</label>
+                    <input
+                      type="email"
+                      data-field="email"
+                      placeholder="name@company.com (optional)"
+                      value={form.email}
+                      onChange={(e) => setForm({ ...form, email: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2 text-sm focus:bg-white focus:border-blue-800 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Employee ID</label>
+                    <input
+                      type="text"
+                      data-field="employee_id"
+                      placeholder="e.g. EMP-1024 (optional)"
+                      value={form.employee_id}
+                      onChange={(e) => setForm({ ...form, employee_id: e.target.value.toUpperCase() })}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2 text-sm font-mono focus:bg-white focus:border-blue-800 focus:outline-none"
                     />
                   </div>
                 </div>

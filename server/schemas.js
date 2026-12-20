@@ -105,6 +105,8 @@ const loginSchema = z
 
 const userProfileFields = {
   full_name: optText(160),
+  email: optText(160),
+  employee_id: optText(40),
   phone: optText(40),
   country_code: optText(20),
   place: optText(120),
@@ -148,6 +150,9 @@ const createUserSchema = z
     full_name: text(160).min(1, 'is required'),
     phone: text(40).min(1, 'is required'),
     password: optText(256),
+    must_change_password: optFlag,
+    threshold_scope: optText(60),
+    can_edit_thresholds: optFlag,
     custom_fields: customFieldValues
   })
   .strip();
@@ -159,6 +164,7 @@ const updateUserSchema = z
     new_password: optText(256),
     current_password: optText(256),
     require_current_password: optFlag,
+    must_change_password: optFlag,
     threshold_scope: optText(60),
     can_edit_thresholds: optFlag,
     custom_fields: customFieldValues
@@ -169,11 +175,16 @@ const updateUserSchema = z
 // user's forgotten password cannot know it. The route still demands it for a self-change —
 // see the handler, which is where that distinction belongs.
 const passwordSchema = z
-  .object({ current_password: optText(256), new_password: text(256).min(6, 'must be at least 6 characters') })
+  .object({ current_password: optText(256), new_password: text(256).min(6, 'must be at least 6 characters'), force_change: optFlag })
   .strip();
 
 const userStatusSchema = z
-  .object({ is_active: flag.optional(), actor: z.object({}).passthrough().optional() })
+  .object({
+    is_active: flag.optional(),
+    status: lowerEnum(['active', 'inactive', 'suspended']).optional(),
+    reason: optText(500),
+    actor: z.object({}).passthrough().optional()
+  })
   .strip();
 
 const godownOpSchema = z

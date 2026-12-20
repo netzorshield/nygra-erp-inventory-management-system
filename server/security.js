@@ -94,7 +94,7 @@ const JWT_AUDIENCE = 'nygra-erp-api';
 export const CSRF_HEADER = 'x-requested-with';
 export const CSRF_HEADER_VALUE = 'nygra-erp';
 
-export function createSecurity({ getDb, isSuperAdminUser, sanitizeUser, isProduction, allowedOrigins, validateRequest, onSecurityEvent = null }) {
+export function createSecurity({ getDb, isSuperAdminUser, sanitizeUser, isProduction, allowedOrigins, validateRequest, onSecurityEvent = null, onPolicyDenied = null }) {
   const ACCESS_TTL_SEC = envInt('ACCESS_TOKEN_TTL_SECONDS', 600); // short-lived access JWT (10 min)
   const REFRESH_TTL_MS = envInt('REFRESH_TOKEN_TTL_HOURS', 12) * 60 * 60 * 1000; // absolute sign-in lifetime
   const REFRESH_IDLE_MS = envInt('SESSION_IDLE_MINUTES', 240) * 60 * 1000; // idle sign-out
@@ -906,7 +906,28 @@ const DEDUPE_EXEMPT = /^\/api\/(auth\/|logs\/event|events|export\/excel|role-das
     };
 
     const denied = checkPolicy(actor, req);
-    if (denied) return res.status(403).json({ success: false, error: `Forbidden: ${denied}`, code: 'FORBIDDEN' });
+    if (denied) {
+      if (typeof onPolicyDenied === 'function') {
+        try {
+          onPolicyDenied(req, denied);
+        } catch {}
+      }
+      return res.status(403).json({ success: false, error: `Forbidden: ${denied}`, code: 'FORBIDDEN' });
+    }
+
+    // A temporary password set by a Super Admin must be replaced before the account does
+    // anything else: until then the only write it may make is its own password change.
+    if (mutating && Number(auth.user.must_change_password || 0) === 1 && !req.auth.impersonating) {
+      const ownPasswordPath = new RegExp(`^/api/users/${String(auth.user.id).replace(/[^A-Za-z0-9_-]/g, '')}/password/?$`);
+      const allowed = ownPasswordPath.test(req.path) || /^\/api\/(auth|events|logs)\//.test(req.path);
+      if (!allowed) {
+        return res.status(403).json({
+          success: false,
+          error: 'You must set a new password before continuing. Your current password was set by the Super Admin and can only be used once.',
+          code: 'PASSWORD_CHANGE_REQUIRED'
+        });
+      }
+    }
 
     if (mutating) {
       const problem = inspectPayload(req.body);
@@ -932,7 +953,9 @@ const DEDUPE_EXEMPT = /^\/api\/(auth\/|logs\/event|events|export\/excel|role-das
     'dob',
     'spouse_name',
     'marital_status',
-    'children_count'
+    'children_count',
+    'email',
+    'status_reason'
   ];
 
   function redactBootstrap(payload, actor) {

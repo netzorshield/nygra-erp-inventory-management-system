@@ -11,6 +11,15 @@ import { computeCanonicalInventory, normKey, lowerKey } from './src/utils/erpSma
 import { NEGATIVE_STOCK_ERROR, INVALID_QUANTITY_ERROR, parseStockQuantity, validateAggregateDeductions } from './src/utils/stockValidation.js';
 import { canExportCsv } from './src/utils/granularPermissions.js';
 import { parseStoredIdType, validateIdProof } from './src/utils/idProofUtils.js';
+import {
+  normalizeEmail,
+  normalizeEmployeeId,
+  userFormProblem,
+  accountStatusOf,
+  ACCOUNT_STATUS_LABELS,
+  USER_EDITABLE_FIELDS,
+  USER_PRIVILEGED_FIELDS
+} from './src/utils/userAccountRules.js';
 import { inferDefaultPcsPerBox, resolvePcsPerBox, boxesToPcs } from './src/utils/pcsBoxUtils.js';
 import zlib from 'node:zlib';
 import { createSecurity } from './server/security.js';
@@ -790,7 +799,19 @@ const security = createSecurity({
   isProduction: IS_PRODUCTION,
   allowedOrigins: ALLOWED_ORIGINS,
   validateRequest,
-  onSecurityEvent: (ev) => writeAuthSecurityAudit(ev)
+  onSecurityEvent: (ev) => writeAuthSecurityAudit(ev),
+  // A refused user-management route (e.g. a non-Super Admin creating a user) is still audited.
+  onPolicyDenied: (req, message) => {
+    if (!/^\/api\/(users|permissions)(\/|$)/.test(String(req.path || ''))) return;
+    const targetId = (String(req.path).match(/^\/api\/(?:users|permissions)\/([^/]+)/) || [])[1] || '';
+    const target = targetId ? db.prepare('SELECT * FROM users WHERE id = ?').get(decodeURIComponent(targetId)) : null;
+    writeUserManagementAudit(req, {
+      action: `${req.method}_${String(req.path).startsWith('/api/permissions') ? 'PERMISSIONS' : 'USER'}_DENIED`,
+      outcome: 'DENIED',
+      target: target || (targetId ? { id: decodeURIComponent(targetId) } : null),
+      reason: String(message || '').slice(0, 300)
+    });
+  }
 });
 app.use(security.middleware);
 
@@ -1677,6 +1698,23 @@ try {
 } catch (e) {
   // Column already exists
 }
+// User Directory parity fields: email and employee ID (optional, unique among live accounts when
+// set), a three-state account status (is_active stays the switch sign-in reads: it is 1 only for
+// 'active'), and a flag that makes the person choose a new password at their next sign-in.
+for (const col of [
+  'email TEXT',
+  'employee_id TEXT',
+  "account_status TEXT DEFAULT 'active'",
+  'status_reason TEXT',
+  'must_change_password INTEGER DEFAULT 0'
+]) {
+  try {
+    db.exec(`ALTER TABLE users ADD COLUMN ${col}`);
+  } catch {}
+}
+db.exec(`UPDATE users SET account_status = CASE WHEN is_active = 0 THEN 'inactive' ELSE 'active' END
+         WHERE account_status IS NULL OR account_status NOT IN ('active', 'inactive', 'suspended')
+            OR (account_status = 'active' AND is_active = 0) OR (account_status != 'active' AND is_active = 1);`);
 db.exec(`UPDATE users SET full_name = 'Absalom K Aliyas', bank_account_name = 'Absalom K Aliyas' WHERE id = 'USR-01' OR lower(full_name) = 'sudheesh a t';`);
 db.exec(`UPDATE users SET is_active = 1 WHERE is_active IS NULL OR lower(role_category) LIKE '%super admin%' OR lower(role_title) LIKE '%super admin%' OR lower(role_title) LIKE '%managing director%' OR lower(full_name) LIKE '%absalom%';`);
 
@@ -11267,6 +11305,34 @@ function duplicatePhoneMessage(owner) {
   return `This phone number is already registered to ${owner.full_name} (${owner.role_title || 'member'}). Each person can have only one account; edit that account instead of creating a new one.`;
 }
 
+// Email / employee ID owner among live accounts (both are optional; unique when set).
+function findLiveUserByEmail(email, exceptId = '') {
+  const key = normalizeEmail(email);
+  if (!key) return null;
+  return db
+    .prepare("SELECT id, full_name, role_title FROM users WHERE deleted_at IS NULL AND id != ? AND lower(trim(COALESCE(email, ''))) = ?")
+    .get(String(exceptId || ''), key) || null;
+}
+function findLiveUserByEmployeeId(employeeId, exceptId = '') {
+  const key = normalizeEmployeeId(employeeId);
+  if (!key) return null;
+  return db
+    .prepare("SELECT id, full_name, role_title FROM users WHERE deleted_at IS NULL AND id != ? AND upper(trim(COALESCE(employee_id, ''))) = ?")
+    .get(String(exceptId || ''), key) || null;
+}
+// '' or a 409 body for an email / employee ID that another live account already uses.
+function uniqueIdentityConflict(u, exceptId = '') {
+  if (u.email !== undefined && normalizeEmail(u.email)) {
+    const owner = findLiveUserByEmail(u.email, exceptId);
+    if (owner) return { success: false, code: 'DUPLICATE_EMAIL', existing_user_id: owner.id, error: `This email is already used by ${owner.full_name} (${owner.role_title || 'member'}).` };
+  }
+  if (u.employee_id !== undefined && normalizeEmployeeId(u.employee_id)) {
+    const owner = findLiveUserByEmployeeId(u.employee_id, exceptId);
+    if (owner) return { success: false, code: 'DUPLICATE_EMPLOYEE_ID', existing_user_id: owner.id, error: `Employee ID ${normalizeEmployeeId(u.employee_id)} is already assigned to ${owner.full_name}.` };
+  }
+  return null;
+}
+
 app.post('/api/users', (req, res) => {
   try {
     const u = req.body || {};
@@ -11275,10 +11341,14 @@ app.post('/api/users', (req, res) => {
     if (!fullName || !phone) {
       return res.status(400).json({ error: 'Full Name and Phone Number are required.' });
     }
+    const createProblem = userFormProblem(u, { mode: 'create' });
+    if (createProblem) return res.status(400).json({ success: false, error: createProblem });
     const phoneOwner = findActivePhoneOwner(phone);
     if (phoneOwner) {
       return res.status(409).json({ success: false, error: duplicatePhoneMessage(phoneOwner), code: 'DUPLICATE_PHONE', existing_user_id: phoneOwner.id });
     }
+    const createConflict = uniqueIdentityConflict(u);
+    if (createConflict) return res.status(409).json(createConflict);
     const id = genUniqueId('USR');
     const existingUsers = db.prepare('SELECT username FROM users').all();
     const usedUsernames = new Set(existingUsers.map((r) => String(r.username || '').trim().toLowerCase()).filter(Boolean));
@@ -11350,14 +11420,34 @@ app.post('/api/users', (req, res) => {
       passwordHash,
       sanitizeCustomFieldsJson(u.custom_fields)
     );
+    db.prepare("UPDATE users SET email = ?, employee_id = ?, account_status = 'active', must_change_password = ? WHERE id = ?").run(
+      normalizeEmail(u.email) || null,
+      normalizeEmployeeId(u.employee_id) || null,
+      u.must_change_password === true || u.must_change_password === 1 || u.must_change_password === '1' || u.must_change_password === 'true' ? 1 : 0,
+      id
+    );
     const newRoleL = String(u.role_title || '').toLowerCase();
     const newCatL = String(u.role_category || '').toLowerCase();
-    if (newRoleL.includes('purchase manager') || newRoleL.includes('procurement manager') || newCatL.includes('procurement & purchase')) {
+    if (isSuperAdminUser({ id, role_title: u.role_title, role_category: u.role_category })) {
+      db.prepare("UPDATE users SET threshold_scope = 'GLOBAL', can_edit_thresholds = 1 WHERE id = ?").run(id);
+    } else if (u.threshold_scope !== undefined || u.can_edit_thresholds !== undefined) {
+      db.prepare('UPDATE users SET threshold_scope = ?, can_edit_thresholds = ? WHERE id = ?').run(
+        String(u.threshold_scope || 'ALL_READ'),
+        u.can_edit_thresholds === true || u.can_edit_thresholds === 1 || u.can_edit_thresholds === '1' || u.can_edit_thresholds === 'true' ? 1 : 0,
+        id
+      );
+    } else if (newRoleL.includes('purchase manager') || newRoleL.includes('procurement manager') || newCatL.includes('procurement & purchase')) {
       db.prepare('UPDATE users SET threshold_scope = ?, can_edit_thresholds = 1 WHERE id = ?').run('ch,pk', id);
     }
     const created = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
     // Store the recoverable copy of the initial password for the Super Admin.
     sealPassword(db, id, rawPwd, req.auth?.actor?.id || req.auth?.user?.id || '');
+    writeUserManagementAudit(req, {
+      action: isSuperAdminUser(created) ? 'SUPER_ADMIN_CREATED' : 'USER_CREATED',
+      target: created,
+      changes: userFieldDiff(null, created),
+      reason: created.must_change_password ? 'Initial password set; must be changed at first sign-in' : 'Initial password set'
+    });
     res.json({ success: true, id, username, user: sanitizeUser(created) });
   } catch (err) {
     res.status(400).json({ success: false, error: err?.message || 'Failed to create user' });
@@ -11372,53 +11462,109 @@ app.put('/api/users/:id', (req, res) => {
     const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
     if (!existing || existing.deleted_at) return res.status(404).json({ error: 'User not found' });
 
+    // bindActor (server/security.js) has already resolved actor_id / x-actor-user-id from the
+    // signed-in session, so these cannot be spoofed by the caller. Read inside the request
+    // transaction (BEGIN IMMEDIATE), so the roles checked below are the roles being committed.
     const actorId = u.actor_id || req.headers['x-actor-user-id'] || req.headers['x-actor-id'] || '';
     const actorRow = actorId ? db.prepare('SELECT * FROM users WHERE id = ?').get(String(actorId)) : null;
-    const actorIsSuperAdmin = Boolean(actorRow && isSuperAdminUser(actorRow));
+    const actorIsSuperAdmin = Boolean(actorRow && !actorRow.deleted_at && isSuperAdminUser(actorRow));
+    const targetIsSuperAdmin = isSuperAdminUser(existing);
 
-    // Prevent Mass-Assignment Privilege Escalation (CWE-915): only Super Admin may alter role_title, role_category, or unit_id.
-    // NULL and '' are the same value here, so re-saving an untouched form is never read as a change.
-    const sameText = (a, b) => String(a ?? '') === String(b ?? '');
-    const roleTitleChanged = u.role_title !== undefined && !sameText(u.role_title, existing.role_title);
-    const roleCatChanged = u.role_category !== undefined && !sameText(u.role_category, existing.role_category);
-    const unitIdChanged = u.unit_id !== undefined && !sameText(u.unit_id, existing.unit_id);
+    // Which fields does this request actually change? NULL and '' are the same value, so
+    // re-saving an untouched form is never read as a change.
+    const truthy = (v) => v === true || v === 1 || v === '1' || v === 'true';
+    const normField = (k, v) => {
+      if (k === 'is_special_coordinator' || k === 'can_edit_thresholds') return truthy(v) || Number(v) === 1 ? '1' : '0';
+      if (k === 'children_count') return String(Number(v || 0));
+      if (k === 'email') return normalizeEmail(v);
+      if (k === 'employee_id') return normalizeEmployeeId(v);
+      if (k === 'username') return String(v ?? '').trim().toLowerCase().replace(/\s+/g, '');
+      return String(v ?? '');
+    };
+    const changedKeys = USER_EDITABLE_FIELDS.filter((k) => {
+      if (u[k] === undefined) return false;
+      if (k === 'username' && !String(u.username).trim()) return false;
+      // A Super Admin's threshold scope is always GLOBAL with edit rights; only a request to
+      // lower it counts as a change.
+      if (targetIsSuperAdmin && k === 'threshold_scope') return String(u.threshold_scope) !== 'GLOBAL';
+      if (targetIsSuperAdmin && k === 'can_edit_thresholds') return !truthy(u.can_edit_thresholds) && Number(u.can_edit_thresholds) !== 1;
+      return normField(k, u[k]) !== normField(k, existing[k]);
+    });
+    const requestedNewPwd = u.new_password !== undefined ? String(u.new_password) : '';
+    const passwordAttempt = requestedNewPwd.length > 0;
+    const mustChangeAttempt =
+      u.must_change_password !== undefined && (truthy(u.must_change_password) ? 1 : 0) !== Number(existing.must_change_password || 0);
+    const has = (k) => changedKeys.includes(k);
+    const roleTitleChanged = has('role_title');
+    const roleCatChanged = has('role_category');
+    const unitIdChanged = has('unit_id');
     // unit_name also drives RBAC team resolution (e.g. "Production Department"), so it is privileged too
-    const unitNameChanged = u.unit_name !== undefined && !sameText(u.unit_name, existing.unit_name);
+    const unitNameChanged = has('unit_name');
+    const thresholdChanged = has('threshold_scope') || has('can_edit_thresholds');
+    const privilegedChanged = changedKeys.filter((k) => USER_PRIVILEGED_FIELDS.includes(k));
 
-    // Super Admin peer protection: nobody but the Super Admin themselves (signed in to their own
-    // account, no Hyper Jump) may change a Super Admin's role, unit or threshold permissions.
-    // Checked before anything else so every such attempt, by any account, is logged.
-    if (isSuperAdminPeerProtected(req, existing)) {
-      const scopeAttempt = u.threshold_scope !== undefined && !sameText(u.threshold_scope, existing.threshold_scope) && String(u.threshold_scope) !== 'GLOBAL';
-      const editFlagAttempt = u.can_edit_thresholds !== undefined && (u.can_edit_thresholds ? 1 : 0) !== Number(existing.can_edit_thresholds || 0) && !u.can_edit_thresholds;
-      const changed = [
-        roleTitleChanged && 'role_title',
-        roleCatChanged && 'role_category',
-        unitIdChanged && 'unit_id',
-        unitNameChanged && 'unit_name',
-        scopeAttempt && 'threshold_scope',
-        editFlagAttempt && 'can_edit_thresholds'
-      ].filter(Boolean);
-      if (changed.length) {
-        const roleAttempt = roleTitleChanged || roleCatChanged;
-        return denySuperAdminPeerChange(req, res, existing, {
-          attemptedChange: roleAttempt ? 'ROLE' : (unitIdChanged || unitNameChanged) ? 'UNIT' : 'PERMISSIONS',
-          attemptedRole: roleAttempt
-            ? [u.role_title ?? existing.role_title, u.role_category ?? existing.role_category].filter((x) => x != null && x !== '').join(' / ')
-            : '',
-          reason: `Fields: ${changed.join(', ')}`
-        });
-      }
+    // 1. Super Admin peer protection: a Super Admin's account belongs to that Super Admin alone.
+    // Nobody else (another Super Admin, an Admin, or anyone through Hyper Jump) may change any of
+    // its fields, its password or its sign-in settings. Checked first so every attempt is logged.
+    if (isSuperAdminPeerProtected(req, existing) && (changedKeys.length || passwordAttempt || mustChangeAttempt)) {
+      const roleAttempt = roleTitleChanged || roleCatChanged;
+      const attemptedChange = roleAttempt
+        ? 'ROLE'
+        : unitIdChanged || unitNameChanged
+        ? 'UNIT'
+        : thresholdChanged
+        ? 'PERMISSIONS'
+        : passwordAttempt
+        ? 'PASSWORD'
+        : has('username')
+        ? 'USERNAME'
+        : 'PROFILE';
+      const message = ['ROLE', 'UNIT', 'PERMISSIONS'].includes(attemptedChange)
+        ? SA_PEER_PROTECTION_DENIED
+        : attemptedChange === 'PASSWORD'
+        ? "Another Super Admin's password cannot be reset. They must change it themselves from their own account."
+        : attemptedChange === 'USERNAME'
+        ? "Another Super Admin's username cannot be changed."
+        : SA_PEER_PROFILE_DENIED;
+      return denySuperAdminPeerChange(req, res, existing, {
+        attemptedChange,
+        attemptedRole: roleAttempt
+          ? [u.role_title ?? existing.role_title, u.role_category ?? existing.role_category].filter((x) => x != null && x !== '').join(' / ')
+          : '',
+        reason: `Fields: ${[...changedKeys, passwordAttempt && 'password', mustChangeAttempt && 'must_change_password'].filter(Boolean).join(', ')}`,
+        message
+      });
     }
 
-    // Only the user themselves or a Super Admin may edit a profile
-    if (actorRow && !actorIsSuperAdmin && actorRow.id !== id) {
-      return res.status(403).json({ error: 'Forbidden: You can only edit your own user profile unless you are a Super Admin.' });
+    // 2. Only the user themselves or a Super Admin may edit a profile
+    if (!actorRow || (!actorIsSuperAdmin && actorRow.id !== id)) {
+      return denyUserManagement(req, res, existing, {
+        action: 'USER_UPDATE',
+        message: 'Forbidden: You can only edit your own user profile unless you are a Super Admin.',
+        reason: `Non-Super Admin edit of another account (fields: ${changedKeys.join(', ') || 'none'})`
+      });
     }
+
+    // 3. Prevent mass-assignment privilege escalation (CWE-915): role, unit, reporting line,
+    // employee ID and threshold permissions are Super Admin only, even on your own account.
+    if ((privilegedChanged.length || mustChangeAttempt) && !actorIsSuperAdmin) {
+      const onlyThresholds = privilegedChanged.length > 0 && privilegedChanged.every((k) => k === 'threshold_scope' || k === 'can_edit_thresholds');
+      return denyUserManagement(req, res, existing, {
+        action: onlyThresholds ? 'PERMISSIONS_UPDATE' : 'ROLE_UPDATE',
+        message: onlyThresholds
+          ? 'Only Super Admin accounts can modify RBAC critical threshold permissions.'
+          : 'Forbidden: Only Super Admin accounts can modify user roles, units, or privilege levels.',
+        reason: `Privileged fields: ${[...privilegedChanged, mustChangeAttempt && 'must_change_password'].filter(Boolean).join(', ')}`
+      });
+    }
+
+    // 4. Same checks as Create User (shared rules)
+    const editProblem = userFormProblem(Object.fromEntries(changedKeys.map((k) => [k, u[k]])), { mode: 'edit' });
+    if (editProblem) return res.status(400).json({ success: false, error: editProblem });
 
     let nextUsername = existing.username;
-    if (u.username !== undefined && String(u.username).trim() !== '') {
-      const cleaned = String(u.username).trim().toLowerCase().replace(/\s+/g, '');
+    if (has('username')) {
+      const cleaned = normField('username', u.username);
       const conflict = db.prepare('SELECT id FROM users WHERE lower(username) = ? AND id != ?').get(cleaned, id);
       if (conflict) {
         return res.status(400).json({ error: `Username "${cleaned}" is already assigned to another account.` });
@@ -11434,12 +11580,14 @@ app.put('/api/users/:id', (req, res) => {
         return res.status(409).json({ success: false, error: duplicatePhoneMessage(phoneOwner), code: 'DUPLICATE_PHONE', existing_user_id: phoneOwner.id });
       }
     }
+    const identityConflict = uniqueIdentityConflict(
+      { email: has('email') ? u.email : undefined, employee_id: has('employee_id') ? u.employee_id : undefined },
+      id
+    );
+    if (identityConflict) return res.status(409).json(identityConflict);
 
-    if ((roleTitleChanged || roleCatChanged || unitIdChanged || unitNameChanged) && !actorIsSuperAdmin) {
-      return res.status(403).json({ error: 'Forbidden: Only Super Admin accounts can modify user roles, units, or privilege levels.' });
-    }
     const putTakeover = crossSuperAdminTakeoverProblem(req, existing, {
-      passwordChange: u.new_password !== undefined && String(u.new_password).length > 0,
+      passwordChange: passwordAttempt,
       roleChange: roleTitleChanged || roleCatChanged,
       usernameChange: nextUsername !== existing.username
     });
@@ -11448,14 +11596,13 @@ app.put('/api/users/:id', (req, res) => {
     // Losing Super Admin status (only possible on your own account, see above) is as final as a
     // deletion: it must never leave the ERP without a Super Admin, and it needs the password, or a
     // stolen session could demote the account and let another admin hard-delete it without approval.
-    const losesSuperAdmin =
-      (roleTitleChanged || roleCatChanged) &&
-      isSuperAdminUser(existing) &&
-      !isSuperAdminUser({
-        ...existing,
-        role_title: u.role_title !== undefined ? u.role_title : existing.role_title,
-        role_category: u.role_category !== undefined ? u.role_category : existing.role_category
-      });
+    const nextRoleRow = {
+      ...existing,
+      role_title: u.role_title !== undefined ? u.role_title : existing.role_title,
+      role_category: u.role_category !== undefined ? u.role_category : existing.role_category
+    };
+    const losesSuperAdmin = (roleTitleChanged || roleCatChanged) && targetIsSuperAdmin && !isSuperAdminUser(nextRoleRow);
+    const becomesSuperAdmin = (roleTitleChanged || roleCatChanged) && !targetIsSuperAdmin && isSuperAdminUser(nextRoleRow);
     const attemptedRoleLabel = [u.role_title ?? existing.role_title, u.role_category ?? existing.role_category]
       .filter((x) => x != null && x !== '')
       .join(' / ');
@@ -11479,14 +11626,13 @@ app.put('/api/users/:id', (req, res) => {
       }
     }
 
+    const isSelfEdit = String(req.auth?.user?.id || '') === String(id) && !req.auth?.impersonating;
     let nextPasswordHash = existing.password_hash;
-    const requestedNewPwd = u.new_password !== undefined ? String(u.new_password) : '';
-    if (requestedNewPwd.length > 0) {
+    if (passwordAttempt) {
       const putPwdProblem = newPasswordProblem(requestedNewPwd);
       if (putPwdProblem) {
         return res.status(400).json({ error: putPwdProblem });
       }
-      const isSelfEdit = String(req.auth?.user?.id || '') === String(id);
       const canResetWithoutCurrent = actorIsSuperAdmin && !isSelfEdit;
       if (!canResetWithoutCurrent || u.require_current_password) {
         if (!u.current_password || !passwordMatches(String(u.current_password), existing.password_hash)) {
@@ -11496,29 +11642,20 @@ app.put('/api/users/:id', (req, res) => {
       if (isSelfEdit && DEFAULT_ERP_PASSWORD && requestedNewPwd === DEFAULT_ERP_PASSWORD) {
         return res.status(400).json({ error: 'Choose a password other than the initial seed password.' });
       }
+      if (isSelfEdit && passwordMatches(requestedNewPwd, existing.password_hash) && Number(existing.must_change_password || 0) === 1) {
+        return res.status(400).json({ error: 'Choose a new password that is different from your temporary password.' });
+      }
       nextPasswordHash = hashPassword(requestedNewPwd);
     }
 
     let nextThresholdScope = existing.threshold_scope || 'ALL_READ';
     let nextCanEditThresholds = Number(existing.can_edit_thresholds || 0);
-    if (isSuperAdminUser(existing)) {
+    if (targetIsSuperAdmin || becomesSuperAdmin) {
       nextThresholdScope = 'GLOBAL';
       nextCanEditThresholds = 1;
-    } else {
-      // Only reject if threshold fields were actually CHANGED by a non-Super-Admin
-      const scopeChanged =
-        u.threshold_scope !== undefined &&
-        String(u.threshold_scope || 'ALL_READ') !== String(existing.threshold_scope || 'ALL_READ');
-      const editFlagChanged =
-        u.can_edit_thresholds !== undefined &&
-        (u.can_edit_thresholds ? 1 : 0) !== Number(existing.can_edit_thresholds || 0);
-      if (scopeChanged || editFlagChanged) {
-        if (!actorIsSuperAdmin) {
-          return res.status(403).json({ error: 'Only Super Admin accounts can modify RBAC critical threshold permissions.' });
-        }
-        if (u.threshold_scope !== undefined) nextThresholdScope = String(u.threshold_scope || 'ALL_READ');
-        if (u.can_edit_thresholds !== undefined) nextCanEditThresholds = u.can_edit_thresholds ? 1 : 0;
-      }
+    } else if (thresholdChanged) {
+      if (u.threshold_scope !== undefined) nextThresholdScope = String(u.threshold_scope || 'ALL_READ');
+      if (u.can_edit_thresholds !== undefined) nextCanEditThresholds = truthy(u.can_edit_thresholds) || Number(u.can_edit_thresholds) === 1 ? 1 : 0;
     }
 
     let nextIdType = existing.id_type || null;
@@ -11539,33 +11676,57 @@ app.put('/api/users/:id', (req, res) => {
       nextIdNumber = editIdCheck.normalizedNumber || null;
     }
 
+    // Force a new password at next sign-in: set by a Super Admin (never on a peer Super Admin,
+    // see above); cleared when the person sets their own new password.
+    let nextMustChange = Number(existing.must_change_password || 0);
+    if (actorIsSuperAdmin && !isSelfEdit && u.must_change_password !== undefined) nextMustChange = truthy(u.must_change_password) ? 1 : 0;
+    if (isSelfEdit && passwordAttempt) nextMustChange = 0;
+
+    const pick = (k, transform = (v) => v) => (has(k) ? transform(u[k]) : existing[k]);
     // A Super Admin changing their OWN role passed every check above; tell the database guard
     // (users_super_admin_role_immutable) that this one change is allowed. Same transaction.
-    const grantSelfRoleChange = (roleTitleChanged || roleCatChanged) && isSuperAdminUser(existing) && !isSuperAdminPeerProtected(req, existing);
+    const grantSelfRoleChange = (roleTitleChanged || roleCatChanged) && targetIsSuperAdmin && !isSuperAdminPeerProtected(req, existing);
     if (grantSelfRoleChange) {
       db.prepare('INSERT OR REPLACE INTO sa_role_change_grants (user_id, granted_by, created_at) VALUES (?, ?, ?)')
         .run(id, String(req.auth?.user?.id || ''), new Date().toISOString());
     }
     db.prepare(`
       UPDATE users
-      SET full_name = ?, phone = ?, place = ?, role_title = ?, role_category = ?,
-          unit_id = ?, unit_name = ?, secular_edu = ?, other_edu = ?, bank_name = ?, bank_account_no = ?,
-          bank_ifsc = ?, id_type = ?, id_number = ?, id_document_url = ?, profile_photo = ?, username = ?, password_hash = ?,
-          threshold_scope = ?, can_edit_thresholds = ?, custom_fields_json = ?
+      SET full_name = ?, email = ?, phone = ?, country_code = ?, place = ?, language = ?, dob = ?,
+          marital_status = ?, spouse_name = ?, children_count = ?, address = ?,
+          role_title = ?, role_category = ?, unit_id = ?, unit_name = ?, reports_to_role = ?, independence_badge = ?,
+          is_special_coordinator = ?, special_program = ?, employee_id = ?,
+          secular_edu = ?, other_edu = ?, bank_account_name = ?, bank_name = ?, bank_account_no = ?, bank_ifsc = ?,
+          id_type = ?, id_number = ?, id_document_url = ?, profile_photo = ?, username = ?, password_hash = ?,
+          threshold_scope = ?, can_edit_thresholds = ?, must_change_password = ?, custom_fields_json = ?
       WHERE id = ?
     `).run(
-      u.full_name ?? existing.full_name,
-      u.phone ?? existing.phone,
-      u.place ?? existing.place,
-      u.role_title ?? existing.role_title,
-      u.role_category ?? existing.role_category,
-      u.unit_id ?? existing.unit_id,
-      u.unit_name ?? existing.unit_name,
-      u.secular_edu ?? existing.secular_edu,
-      u.other_edu ?? existing.other_edu,
-      u.bank_name ?? existing.bank_name,
-      u.bank_account_no ?? existing.bank_account_no,
-      u.bank_ifsc ?? existing.bank_ifsc,
+      pick('full_name', (v) => String(v).trim()),
+      pick('email', (v) => normalizeEmail(v) || null),
+      pick('phone', (v) => String(v).trim()),
+      pick('country_code'),
+      pick('place'),
+      pick('language'),
+      pick('dob', (v) => v || null),
+      pick('marital_status'),
+      pick('spouse_name'),
+      pick('children_count', (v) => Number(v || 0)),
+      pick('address'),
+      pick('role_title'),
+      pick('role_category'),
+      pick('unit_id'),
+      pick('unit_name'),
+      pick('reports_to_role'),
+      pick('independence_badge'),
+      pick('is_special_coordinator', (v) => (truthy(v) || Number(v) === 1 ? 1 : 0)),
+      pick('special_program', (v) => v || null),
+      pick('employee_id', (v) => normalizeEmployeeId(v) || null),
+      pick('secular_edu'),
+      pick('other_edu'),
+      pick('bank_account_name'),
+      pick('bank_name'),
+      pick('bank_account_no'),
+      pick('bank_ifsc'),
       nextIdType,
       nextIdNumber,
       u.id_document_url !== undefined ? (u.id_document_url || null) : existing.id_document_url,
@@ -11574,6 +11735,7 @@ app.put('/api/users/:id', (req, res) => {
       nextPasswordHash,
       nextThresholdScope,
       nextCanEditThresholds,
+      nextMustChange,
       sanitizeCustomFieldsJson(u.custom_fields, existing.custom_fields_json || '{}'),
       id
     );
@@ -11582,11 +11744,11 @@ app.put('/api/users/:id', (req, res) => {
     const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
     // Privilege change: invalidate every access token of the target user immediately (all devices).
     // Devices silently refresh and receive tokens carrying the NEW role claims.
-    if (!(requestedNewPwd.length > 0) && (roleTitleChanged || roleCatChanged || unitIdChanged || unitNameChanged ||
+    if (!passwordAttempt && (roleTitleChanged || roleCatChanged || unitIdChanged || unitNameChanged ||
         nextThresholdScope !== (existing.threshold_scope || 'ALL_READ') || nextCanEditThresholds !== Number(existing.can_edit_thresholds || 0))) {
       security.bumpTokenVersion(id, { reason: 'privileges_changed' });
     }
-    if (requestedNewPwd.length > 0) {
+    if (passwordAttempt) {
       // Keep the Super Admin credential vault synchronized with the updated hash
       sealPassword(db, id, requestedNewPwd, req.auth?.actor?.id || req.auth?.user?.id || '');
       writeAuthSecurityAudit({
@@ -11607,7 +11769,25 @@ app.put('/api/users/:id', (req, res) => {
       cancelPendingRequestsInvolving(id, `${existing.full_name} is no longer a Super Admin.`, { actor: req.auth?.user || null, req });
       logAdminDeletionEvent({ event: 'SUPER_ADMIN_ROLE_REMOVED', actor: req.auth?.user || null, targetId: id, detail: `"${existing.full_name}" removed the Super Admin role from their own account (password confirmed).`, req });
     }
-    res.json({ success: true, user: sanitizeUser(updated), passwordChanged: requestedNewPwd.length > 0 });
+    const diff = userFieldDiff(existing, updated);
+    if (Object.keys(diff).length) {
+      const privilegedDiff = Object.keys(diff).some((k) => USER_PRIVILEGED_FIELDS.includes(k));
+      writeUserManagementAudit(req, {
+        action: becomesSuperAdmin
+          ? 'PROMOTED_TO_SUPER_ADMIN'
+          : losesSuperAdmin
+          ? 'SUPER_ADMIN_ROLE_REMOVED'
+          : privilegedDiff
+          ? 'ROLE_CHANGED'
+          : diff.password && Object.keys(diff).every((k) => k === 'password' || k === 'must_change_password')
+          ? isSelfEdit ? 'PASSWORD_CHANGED' : 'PASSWORD_RESET'
+          : 'USER_UPDATED',
+        target: existing,
+        changes: diff,
+        reason: isSelfEdit ? 'Edited own profile' : `Edited by ${actorRow?.full_name || actorRow?.id || 'Super Admin'}`
+      });
+    }
+    res.json({ success: true, user: sanitizeUser(updated), passwordChanged: passwordAttempt });
   } catch (err) {
     if (isDbSuperAdminGuardError(err)) {
       // The database guard caught a Super Admin role change the checks above did not.
@@ -11617,6 +11797,9 @@ app.put('/api/users/:id', (req, res) => {
         attemptedRole: [req.body?.role_title, req.body?.role_category].filter(Boolean).join(' / '),
         reason: 'Refused by the database guard'
       });
+    }
+    if (/UNIQUE constraint failed/i.test(String(err?.message || '')) && /email|employee_id/i.test(String(err?.message || ''))) {
+      return res.status(409).json({ success: false, error: 'That email or employee ID is already used by another account.' });
     }
     res.status(400).json({ success: false, error: err?.message || 'Failed to update user' });
   }
@@ -11645,7 +11828,9 @@ app.post('/api/users/:id/password', (req, res) => {
     return res.status(403).json({ error: 'Forbidden: You can only change your own password.' });
   }
   const pwdTakeover = crossSuperAdminTakeoverProblem(req, existing, { passwordChange: true });
-  if (pwdTakeover) return res.status(403).json({ error: pwdTakeover, code: 'SUPER_ADMIN_PROTECTED' });
+  if (pwdTakeover) {
+    return denySuperAdminPeerChange(req, res, existing, { attemptedChange: 'PASSWORD', reason: 'Password reset of another Super Admin', message: pwdTakeover });
+  }
 
   // Changing YOUR OWN password requires proving you know the current one.
   // A Super Admin resetting SOMEONE ELSE'S password cannot know it — and must be able to,
@@ -11667,8 +11852,22 @@ app.post('/api/users/:id/password', (req, res) => {
     return res.status(400).json({ error: 'Choose a password other than the initial seed password.' });
   }
 
+  if (isSelfChange && Number(existing.must_change_password || 0) === 1 && passwordMatches(String(new_password), existing.password_hash)) {
+    return res.status(400).json({ error: 'Choose a new password that is different from your temporary password.' });
+  }
+
   const newHash = hashPassword(new_password);
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(newHash, id);
+  // Your own new password clears "must change at next sign-in"; a Super Admin's reset of someone
+  // else's password sets it when asked (force_change), so the temporary password is used once.
+  const forceChange = !isSelfChange && (req.body?.force_change === true || req.body?.force_change === 1 || req.body?.force_change === 'true');
+  const nextMustChange = isSelfChange ? 0 : forceChange ? 1 : Number(existing.must_change_password || 0);
+  db.prepare('UPDATE users SET password_hash = ?, must_change_password = ? WHERE id = ?').run(newHash, nextMustChange, id);
+  writeUserManagementAudit(req, {
+    action: isSelfChange ? 'PASSWORD_CHANGED' : 'PASSWORD_RESET',
+    target: existing,
+    changes: userFieldDiff(existing, db.prepare('SELECT * FROM users WHERE id = ?').get(id)),
+    reason: isSelfChange ? 'Changed own password' : forceChange ? 'Temporary password set; must be changed at next sign-in' : 'Password reset by Super Admin'
+  });
   // Keep the Super Admin's recoverable copy in step with the hash that was just written.
   sealPassword(db, id, String(new_password), req.auth?.actor?.id || req.auth?.user?.id || '');
   writeSystemAuditLog({
@@ -11852,9 +12051,17 @@ app.get('/api/users/credentials/reveal-all', (req, res) => {
 app.delete('/api/users/:id/credential', (req, res) => {
   if (!requireSuperAdminForVault(req, res)) return;
   const { id } = req.params;
-  const target = db.prepare('SELECT id, username FROM users WHERE id = ?').get(id);
+  const target = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   if (!target) return res.status(404).json({ success: false, error: 'User not found' });
+  if (isSuperAdminPeerProtected(req, target)) {
+    return denySuperAdminPeerChange(req, res, target, {
+      attemptedChange: 'CREDENTIALS',
+      reason: 'Remove the stored password copy of another Super Admin',
+      message: "Another Super Admin's stored credentials cannot be changed."
+    });
+  }
   forgetPassword(db, id);
+  writeUserManagementAudit(req, { action: 'CREDENTIAL_COPY_REMOVED', target, reason: 'Recoverable password copy removed; sign-in unchanged' });
   writeSystemAuditLog({
     ...vaultAuditIdentity(req),
     actionType: 'CREDENTIAL_FORGOTTEN',
@@ -12073,49 +12280,116 @@ app.put('/api/stock-thresholds', (req, res) => {
 // Activate or Deactivate a User Account (Strictly Blocked for Super Admin Accounts)
 app.patch('/api/users/:id/status', (req, res) => {
   const { id } = req.params;
-  const { is_active, actor } = req.body || {};
+  const { is_active, status, reason } = req.body || {};
   const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   if (!existing || existing.deleted_at) return res.status(404).json({ error: 'User not found' });
 
-  // Strict Policy Guard: Super Admin accounts cannot be deactivated or toggled
+  const currentStatus = accountStatusOf(existing);
+  // status ('active' | 'inactive' | 'suspended') wins; the older is_active flag still works,
+  // and with neither the account toggles between active and inactive.
+  const nextStatus = status
+    ? String(status).toLowerCase()
+    : is_active === undefined
+    ? currentStatus === 'active' ? 'inactive' : 'active'
+    : is_active === true || is_active === 1 || is_active === '1' || is_active === 'true'
+    ? 'active'
+    : 'inactive';
+
+  // Super Admin accounts are never deactivated or suspended (not by a peer, and not by
+  // themselves: that could leave the ERP with no Super Admin able to sign in).
   if (isSuperAdminUser(existing)) {
     return denySuperAdminPeerChange(req, res, existing, {
       attemptedChange: 'ACCOUNT_STATUS',
-      attemptedRole: is_active === undefined ? 'toggle active' : (is_active ? 'activate' : 'deactivate'),
-      reason: 'Activate/deactivate of a Super Admin account',
-      message: 'Super Admin accounts are protected and cannot be activated or deactivated.'
+      attemptedRole: nextStatus,
+      reason: 'Activate/deactivate/suspend of a Super Admin account',
+      message: 'Super Admin accounts are protected and cannot be activated, deactivated or suspended.'
     });
   }
-
-  const nextStatus = is_active === undefined ? (existing.is_active === 0 ? 1 : 0) : (is_active ? 1 : 0);
-  db.prepare('UPDATE users SET is_active = ? WHERE id = ?').run(nextStatus, id);
-  if (nextStatus === 0) security.revokeUserSessions(id);
-
-  // Record audit trail ONLY if the actor performing the action is NOT a Super Admin
-  if (actor && !isSuperAdminUser(actor)) {
-    const logId = 'LOG-ACT-' + shortUid();
-    const now = new Date().toISOString().replace('T', ' ').slice(0, 19);
-    db.prepare(`
-      INSERT INTO system_logs (
-        id, log_type, user_id, user_name, role_title, unit_name,
-        action_type, module_name, record_ref, description, old_value, new_value,
-        ip_address, device_info, session_status, created_at
-      ) VALUES (?, 'ACTIVITY_EDIT', ?, ?, ?, ?, 'EDIT_UPDATE', 'Admin Console', ?, ?, ?, ?, '192.168.1.101', 'Admin Console', 'COMPLETED', ?)
-    `).run(
-      logId,
-      actor.id || 'USR-02',
-      actor.full_name || 'Admin',
-      actor.role_title || 'Admin',
-      actor.unit_name || 'Corporate Executive HQ',
-      id,
-      `${nextStatus === 1 ? 'Activated' : 'Deactivated'} user account for ${existing.full_name} (${existing.role_title})`,
-      existing.is_active === 0 ? 'Account Deactivated' : 'Account Active',
-      nextStatus === 1 ? 'Account Active' : 'Account Deactivated',
-      now
-    );
+  const actor = resolveActorFromRequest(req);
+  if (!actor || !isSuperAdminUser(actor)) {
+    return denyUserManagement(req, res, existing, {
+      action: 'STATUS_CHANGE',
+      message: 'Only Super Admin accounts can activate, deactivate or suspend users.',
+      reason: `Attempted status: ${nextStatus}`
+    });
+  }
+  const cleanReason = String(reason || '').trim().slice(0, 500);
+  if (nextStatus === 'suspended' && !cleanReason) {
+    return res.status(400).json({ success: false, error: 'Enter a reason for suspending this account.' });
   }
 
-  res.json({ success: true, id, is_active: nextStatus });
+  const nextActive = nextStatus === 'active' ? 1 : 0;
+  db.prepare('UPDATE users SET is_active = ?, account_status = ?, status_reason = ? WHERE id = ?').run(
+    nextActive,
+    nextStatus,
+    nextStatus === 'active' ? null : cleanReason || null,
+    id
+  );
+  if (nextActive === 0) security.revokeUserSessions(id);
+  const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  const diff = userFieldDiff(existing, updated);
+  if (Object.keys(diff).length) {
+    writeUserManagementAudit(req, {
+      action: 'STATUS_CHANGED',
+      target: existing,
+      changes: diff,
+      reason: cleanReason || `${ACCOUNT_STATUS_LABELS[currentStatus]} → ${ACCOUNT_STATUS_LABELS[nextStatus]}`
+    });
+  }
+  writeSystemAuditLog({
+    userId: actor.id,
+    userName: actor.full_name || 'Super Admin',
+    roleTitle: actor.role_title || '',
+    unitName: actor.unit_name || 'Corporate Executive HQ',
+    actionType: 'EDIT_UPDATE',
+    moduleName: 'Admin Console',
+    recordRef: id,
+    description: `Set account status of ${existing.full_name} (${existing.role_title}) to ${ACCOUNT_STATUS_LABELS[nextStatus]}${cleanReason ? `: ${cleanReason}` : ''}`,
+    oldValue: ACCOUNT_STATUS_LABELS[currentStatus],
+    newValue: ACCOUNT_STATUS_LABELS[nextStatus]
+  });
+
+  res.json({ success: true, id, is_active: nextActive, account_status: nextStatus, status_reason: updated.status_reason || null });
+});
+
+// User management audit log (Super Admin only). ?target_user_id= narrows to changes made to one
+// account, ?actor_id= to changes made by one account,
+// ?outcome=DENIED to refused attempts. Newest first.
+app.get('/api/user-management-audit', (req, res) => {
+  if (!isSuperAdminUser(req.auth?.user) || req.auth?.impersonating) {
+    return res.status(403).json({ success: false, error: 'Only a Super Admin can read the user management audit log.' });
+  }
+  const target = String(req.query?.target_user_id || '').trim();
+  const outcome = String(req.query?.outcome || '').trim().toUpperCase();
+  const limit = Math.min(500, Math.max(1, Number(req.query?.limit) || 100));
+  const where = [];
+  const args = [];
+  if (target) {
+    where.push('target_user_id = ?');
+    args.push(target);
+  }
+  const actorFilter = String(req.query?.actor_id || '').trim();
+  if (actorFilter) {
+    where.push('actor_id = ?');
+    args.push(actorFilter);
+  }
+  if (outcome === 'ALLOWED' || outcome === 'DENIED') {
+    where.push('outcome = ?');
+    args.push(outcome);
+  }
+  const rows = db
+    .prepare(`SELECT * FROM user_management_audit_log ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`)
+    .all(...args, limit)
+    .map((r) => {
+      let changed = {};
+      try {
+        changed = JSON.parse(r.changed_fields_json || '{}');
+      } catch {}
+      const { changed_fields_json, ...rest } = r;
+      return { ...rest, changed_fields: changed };
+    });
+  res.set('Cache-Control', 'no-store');
+  res.json({ success: true, entries: rows });
 });
 
 // =========================================================================
@@ -12194,6 +12468,7 @@ db.exec('UPDATE users SET is_active = 0 WHERE deleted_at IS NOT NULL AND is_acti
 // granted it for that one verified self-change (see sa_role_change_grants below).
 // =========================================================================
 const SA_PEER_PROTECTION_DENIED = "Action denied: You cannot modify or demote another Super Admin's role or permissions.";
+const SA_PEER_PROFILE_DENIED = 'Protected: Peer Super Admin accounts cannot be edited. Only that Super Admin can change their own profile.';
 
 const SA_ROW_SQL = (alias) => `(
     upper(trim(${alias}.id)) = 'USR-01'
@@ -12278,6 +12553,13 @@ function logSuperAdminProtectionBlock(req, targetRow, { attemptedChange = 'ROLE'
   const endpoint = `${req.method} ${String(req.originalUrl || req.path || '').split('?')[0]}`.slice(0, 200);
   const nowIso = new Date().toISOString();
   if (req.res?.locals) req.res.locals.commitOnErrorStatus = true;
+  writeUserManagementAudit(req, {
+    action: `SUPER_ADMIN_${String(attemptedChange || 'CHANGE').toUpperCase()}_DENIED`,
+    outcome: 'DENIED',
+    target: targetRow,
+    changes: attemptedRole ? { attempted: { before: null, after: String(attemptedRole).slice(0, 200) } } : {},
+    reason: reason || 'Super Admin peer protection'
+  });
   try {
     db.prepare(`
       INSERT INTO super_admin_protection_log (
@@ -12331,6 +12613,120 @@ function logSuperAdminProtectionBlock(req, targetRow, { attemptedChange = 'ROLE'
 // Logs the attempt and answers 403. Returns true so callers can `return denySuperAdminPeerChange(...)`.
 function denySuperAdminPeerChange(req, res, targetRow, { attemptedChange = 'ROLE', attemptedRole = '', reason = '', message = SA_PEER_PROTECTION_DENIED, code = 'SUPER_ADMIN_PROTECTED' } = {}) {
   logSuperAdminProtectionBlock(req, targetRow, { attemptedChange, attemptedRole, reason });
+  res.status(403).json({ success: false, error: message, code });
+  return true;
+}
+
+// =========================================================================
+// USER MANAGEMENT AUDIT LOG
+// One append-only row per user creation, profile edit, role change, permission matrix change,
+// status change, password reset and deletion, and per refused attempt. Each row names the
+// actor (and their role), the target (and the target's role at that moment), the fields that
+// changed with their before/after values (passwords never; photos only as "changed"), the
+// reason, endpoint and IP. The generic hash-chained audit_trail also records the raw rows.
+// =========================================================================
+db.exec(`
+  CREATE TABLE IF NOT EXISTS user_management_audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    action TEXT NOT NULL,
+    outcome TEXT NOT NULL DEFAULT 'ALLOWED',
+    actor_id TEXT NOT NULL DEFAULT '',
+    actor_name TEXT NOT NULL DEFAULT '',
+    actor_role TEXT NOT NULL DEFAULT '',
+    session_user_id TEXT NOT NULL DEFAULT '',
+    impersonating INTEGER NOT NULL DEFAULT 0,
+    target_user_id TEXT NOT NULL DEFAULT '',
+    target_name TEXT NOT NULL DEFAULT '',
+    target_role TEXT NOT NULL DEFAULT '',
+    changed_fields_json TEXT NOT NULL DEFAULT '{}',
+    reason TEXT NOT NULL DEFAULT '',
+    endpoint TEXT NOT NULL DEFAULT '',
+    ip_address TEXT NOT NULL DEFAULT '',
+    user_agent TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS ix_user_mgmt_audit_target ON user_management_audit_log(target_user_id, created_at);
+  CREATE INDEX IF NOT EXISTS ix_user_mgmt_audit_actor ON user_management_audit_log(actor_id, created_at);
+  CREATE TRIGGER IF NOT EXISTS user_management_audit_no_update BEFORE UPDATE ON user_management_audit_log
+  BEGIN SELECT RAISE(ABORT, 'user_management_audit_log is append-only: records cannot be modified'); END;
+  CREATE TRIGGER IF NOT EXISTS user_management_audit_no_delete BEFORE DELETE ON user_management_audit_log
+  BEGIN SELECT RAISE(ABORT, 'user_management_audit_log is append-only: records cannot be deleted'); END;
+`);
+// Email and employee ID are unique among live accounts when set (race-safe at the database level).
+try {
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email_live ON users(lower(trim(email)))
+      WHERE email IS NOT NULL AND trim(email) != '' AND deleted_at IS NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_users_employee_id_live ON users(upper(trim(employee_id)))
+      WHERE employee_id IS NOT NULL AND trim(employee_id) != '' AND deleted_at IS NULL;
+  `);
+} catch (err) {
+  console.error('[users] could not create the email / employee ID uniqueness indexes:', err?.message || err);
+}
+
+const USER_AUDIT_SKIP_FIELDS = new Set(['password_hash', 'token_version', 'custom_fields_json']);
+const USER_AUDIT_OPAQUE_FIELDS = new Set(['profile_photo', 'id_document_url']);
+
+/** { field: { before, after } } for every column that differs. Secrets never appear. */
+function userFieldDiff(before, after) {
+  const out = {};
+  const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
+  for (const k of keys) {
+    if (USER_AUDIT_SKIP_FIELDS.has(k)) continue;
+    const a = before ? before[k] : undefined;
+    const b = after ? after[k] : undefined;
+    if (String(a ?? '') === String(b ?? '')) continue;
+    if (USER_AUDIT_OPAQUE_FIELDS.has(k)) {
+      out[k] = { before: a ? '[set]' : '', after: b ? '[changed]' : '' };
+    } else {
+      out[k] = { before: a ?? null, after: b ?? null };
+    }
+  }
+  if (before && after && String(before.password_hash ?? '') !== String(after.password_hash ?? '')) {
+    out.password = { before: '[redacted]', after: '[changed]' };
+  }
+  if (before && after && String(before.custom_fields_json ?? '') !== String(after.custom_fields_json ?? '')) {
+    out.custom_fields = { before: parseCustomFieldsJson(before.custom_fields_json), after: parseCustomFieldsJson(after.custom_fields_json) };
+  }
+  return out;
+}
+
+function writeUserManagementAudit(req, { action, outcome = 'ALLOWED', target = null, targetRole, changes = {}, reason = '' } = {}) {
+  const sessionUser = req?.auth?.user || null;
+  const actor = req?.auth?.actor || sessionUser;
+  if (outcome !== 'ALLOWED' && req?.res?.locals) req.res.locals.commitOnErrorStatus = true;
+  try {
+    db.prepare(`
+      INSERT INTO user_management_audit_log (
+        action, outcome, actor_id, actor_name, actor_role, session_user_id, impersonating,
+        target_user_id, target_name, target_role, changed_fields_json, reason, endpoint, ip_address, user_agent, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      String(action || 'USER_UPDATED').slice(0, 60),
+      String(outcome).slice(0, 20),
+      String(actor?.id || 'ANONYMOUS'),
+      String(actor?.full_name || ''),
+      String(actor ? (isSuperAdminUser(actor) ? `Super Admin · ${actor.role_title || ''}` : actor.role_title || '') : '').slice(0, 160),
+      String(sessionUser?.id || ''),
+      req?.auth?.impersonating ? 1 : 0,
+      String(target?.id || ''),
+      String(target?.full_name || ''),
+      String(targetRole ?? (target ? (isSuperAdminUser(target) ? `Super Admin · ${target.role_title || ''}` : target.role_title || '') : '')).slice(0, 160),
+      JSON.stringify(changes || {}).slice(0, 20000),
+      String(reason || '').slice(0, 500),
+      `${req?.method || ''} ${String(req?.originalUrl || req?.path || '').split('?')[0]}`.slice(0, 200),
+      String(req?.ip || req?.socket?.remoteAddress || '').slice(0, 64),
+      String(req?.headers?.['user-agent'] || '').slice(0, 300),
+      new Date().toISOString()
+    );
+  } catch (err) {
+    console.error('[user-audit] could not write the user management audit log:', err?.message || err);
+  }
+}
+
+// Refuses a user-management request: writes the DENIED audit row (kept despite the 4xx) and sends the 403.
+function denyUserManagement(req, res, target, { action = 'USER_UPDATE', reason = '', message, code = 'FORBIDDEN', attempted = {} } = {}) {
+  writeUserManagementAudit(req, { action: `${action}_DENIED`, outcome: 'DENIED', target, changes: attempted, reason: reason || message });
   res.status(403).json({ success: false, error: message, code });
   return true;
 }
@@ -12516,12 +12912,18 @@ app.delete('/api/users/:id', (req, res) => {
     }
     const actor = resolveActorFromRequest(req);
     if (!actor || !isSuperAdminUser(actor)) {
-      return res.status(403).json({ success: false, error: 'Forbidden: Only Super Admin accounts can delete users.' });
+      return denyUserManagement(req, res, existing, { action: 'USER_DELETE', message: 'Forbidden: Only Super Admin accounts can delete users.' });
     }
     runAtomicImmediate(() => {
       db.prepare('DELETE FROM user_granular_permissions WHERE user_id = ?').run(id);
       db.prepare('DELETE FROM users WHERE id = ?').run(id);
       security.revokeUserSessions(id);
+      writeUserManagementAudit(req, {
+        action: 'USER_DELETED',
+        target: existing,
+        changes: userFieldDiff(existing, null),
+        reason: String(req.body?.reason ?? req.query?.reason ?? '').slice(0, 500) || 'Deleted by Super Admin'
+      });
     });
     res.json({ success: true, id });
   } catch (err) {
@@ -13509,6 +13911,29 @@ app.get('/api/permissions/:userId', (req, res) => {
   });
 });
 
+// Flattens a granular permission matrix to "module.action" keys and returns the ones that changed.
+function permissionMatrixDiff(previousRow, next) {
+  const flatten = (obj, prefix = '', out = {}) => {
+    for (const [k, v] of Object.entries(obj || {})) {
+      const key = prefix ? `${prefix}.${k}` : k;
+      if (v && typeof v === 'object' && !Array.isArray(v)) flatten(v, key, out);
+      else out[key] = v;
+    }
+    return out;
+  };
+  let prevPerms = {};
+  try {
+    prevPerms = previousRow ? JSON.parse(previousRow.permissions_json || '{}') : {};
+  } catch {}
+  const before = { override_enabled: previousRow ? Boolean(previousRow.override_enabled) : false, ...flatten(prevPerms, 'permissions') };
+  const after = next ? { override_enabled: Boolean(next.override_enabled), ...flatten(next.permissions, 'permissions') } : { override_enabled: false };
+  const out = {};
+  for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null)) out[k] = { before: before[k] ?? null, after: after[k] ?? null };
+  }
+  return out;
+}
+
 app.put('/api/permissions/:userId', (req, res) => {
   const targetUserId = String(req.params.userId || '').trim();
   const targetRow = targetUserId ? db.prepare('SELECT * FROM users WHERE id = ?').get(targetUserId) : null;
@@ -13544,6 +13969,7 @@ app.put('/api/permissions/:userId', (req, res) => {
   }
   const notes = String(req.body?.notes || '').trim();
   const nowIso = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  const previousGranular = db.prepare('SELECT * FROM user_granular_permissions WHERE user_id = ?').get(targetUserId);
 
   db.prepare(`
     INSERT INTO user_granular_permissions (user_id, override_enabled, permissions_json, notes, updated_by, updated_at)
@@ -13556,6 +13982,12 @@ app.put('/api/permissions/:userId', (req, res) => {
       updated_at = excluded.updated_at
   `).run(targetUserId, overrideEnabled, JSON.stringify(permissionsObj), notes, actor.full_name || 'Super Admin', nowIso);
   security.bumpTokenVersion(targetUserId, { reason: 'permissions_changed' });
+  writeUserManagementAudit(req, {
+    action: 'PERMISSIONS_CHANGED',
+    target: targetRow,
+    changes: permissionMatrixDiff(previousGranular, { override_enabled: overrideEnabled, permissions: permissionsObj }),
+    reason: notes || 'Granular permission matrix updated'
+  });
 
   res.json({
     success: true,
@@ -13579,8 +14011,17 @@ app.delete('/api/permissions/:userId', (req, res) => {
   const actor = requireSuperAdminActor(req, res);
   if (!actor) return;
 
+  const previousGranularRow = db.prepare('SELECT * FROM user_granular_permissions WHERE user_id = ?').get(targetUserId);
   db.prepare('DELETE FROM user_granular_permissions WHERE user_id = ?').run(targetUserId);
   security.bumpTokenVersion(targetUserId, { reason: 'permissions_reset' });
+  if (targetRow && previousGranularRow) {
+    writeUserManagementAudit(req, {
+      action: 'PERMISSIONS_RESET',
+      target: targetRow,
+      changes: permissionMatrixDiff(previousGranularRow, null),
+      reason: 'Granular overrides removed; role baseline applies'
+    });
+  }
   res.json({ success: true, resetUserId: targetUserId, resetBy: actor.full_name || 'Super Admin' });
 });
 

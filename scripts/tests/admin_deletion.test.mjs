@@ -95,7 +95,7 @@ check('cannot demote another Super Admin (then delete directly)', demote.status 
 const vault = await call(sa1, 'GET', `/api/users/${SA2}/credential`);
 check("cannot read another Super Admin's stored password", vault.status === 403, String(vault.status));
 const phone = await call(sa1, 'PUT', `/api/users/${SA2}`, { full_name: 'Second Admin', place: 'Calicut HQ' });
-check('ordinary profile edits of another Super Admin still work', phone.status === 200, String(phone.status));
+check('profile edits of another Super Admin are refused (peer accounts are read-only)', phone.status === 403, String(phone.status));
 // An admin-side profile edit can end the target's current session; sign in afresh.
 sa2 = await login('secondadmin', SA2_PW);
 const ownPw = await call(sa2, 'POST', `/api/users/${SA2}/password`, { current_password: SA2_PW, new_password: SA2_PW + 'x' });

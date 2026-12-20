@@ -48,6 +48,9 @@ import { canExportCsv } from '../utils/granularPermissions.js';
 import { sendAdminDeletionRequest } from './SuperAdminDeletionRequests.jsx';
 import { SuperAdminRoleLockNotice, SA_ROLE_PROTECTED_TOOLTIP } from './SuperAdminRoleLock.jsx';
 import PasswordInput from './PasswordInput.jsx';
+import UserProfileParityFields from './UserProfileParityFields.jsx';
+import UserChangeHistory from './UserChangeHistory.jsx';
+import { accountStatusOf, ACCOUNT_STATUS_LABELS, userFormProblem } from '../utils/userAccountRules.js';
 import { downloadCsvChunked, maskSensitiveIdentifier } from '../utils/secureExportUtils.js';
 import {
   GOVERNMENT_ID_TYPES,
@@ -82,6 +85,7 @@ export function AdminConsoleView({
   onUpdateUser,
   onDeleteUser,
   onToggleUserStatus,
+  onSetUserStatus,
   onSaveStockThreshold
 }) {
   const [adminTab, setAdminTab] = React.useState('users'); // 'users' | 'thresholds'
@@ -145,6 +149,10 @@ export function AdminConsoleView({
   // Changing YOUR OWN password: the server requires the current one (it rejects the change
   // otherwise), so the panel must ask for it when the selected member is the signed-in user.
   const [currentPasswordDraft, setCurrentPasswordDraft] = React.useState('');
+  // Setting someone else's password: make them choose their own at next sign-in (on by default).
+  const [forceChangeDraft, setForceChangeDraft] = React.useState(true);
+  // Account status panel (Active / Inactive / Suspended + reason)
+  const [statusDraft, setStatusDraft] = React.useState({ status: '', reason: '', busy: false, error: '', notice: '' });
   const isOwnAccountSelected = Boolean(selectedMemberDetail?.id && selectedMemberDetail.id === currentUser?.id);
 
   const resetCredentialPanel = React.useCallback(() => {
@@ -199,7 +207,9 @@ export function AdminConsoleView({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
-          isOwnAccountSelected ? { current_password: currentPasswordDraft, new_password: next } : { new_password: next }
+          isOwnAccountSelected
+            ? { current_password: currentPasswordDraft, new_password: next }
+            : { new_password: next, force_change: forceChangeDraft }
         )
       });
       const json = await res.json().catch(() => ({}));
@@ -221,7 +231,7 @@ export function AdminConsoleView({
     } catch (err) {
       setCredentialState((p) => ({ ...p, loading: false, error: err?.message || 'Could not set the password.' }));
     }
-  }, [selectedMemberDetail?.id, newPasswordDraft, isOwnAccountSelected, currentPasswordDraft]);
+  }, [selectedMemberDetail?.id, newPasswordDraft, isOwnAccountSelected, currentPasswordDraft, forceChangeDraft]);
 
   const viewerIsSuperAdmin = isSuperAdminUser(currentUser);
   // Another Super Admin's sign-in details and role are theirs alone (the server enforces this too).
@@ -236,7 +246,32 @@ export function AdminConsoleView({
   const adminDeletionInFlight = React.useRef(false);
   React.useEffect(() => {
     setAdminDeletionPanel(null);
+    setStatusDraft({ status: '', reason: '', busy: false, error: '', notice: '' });
+    setForceChangeDraft(true);
   }, [selectedMemberDetail?.id]);
+
+  const handleApplyStatus = async () => {
+    const member = selectedMemberDetail;
+    if (!member || !onSetUserStatus || statusDraft.busy) return;
+    const next = statusDraft.status || accountStatusOf(member);
+    if (next === accountStatusOf(member)) return;
+    if (next === 'suspended' && !statusDraft.reason.trim()) {
+      setStatusDraft((p) => ({ ...p, error: 'Enter a reason for suspending this account.', notice: '' }));
+      return;
+    }
+    setStatusDraft((p) => ({ ...p, busy: true, error: '', notice: '' }));
+    const result = await onSetUserStatus(member.id, next, statusDraft.reason.trim());
+    if (!result?.ok) {
+      setStatusDraft((p) => ({ ...p, busy: false, error: result?.error || 'Could not change the account status.' }));
+      return;
+    }
+    setSelectedMemberDetail((prev) =>
+      prev && prev.id === member.id
+        ? { ...prev, is_active: result.is_active, account_status: result.account_status, status_reason: result.status_reason }
+        : prev
+    );
+    setStatusDraft({ status: '', reason: '', busy: false, error: '', notice: `Account is now ${ACCOUNT_STATUS_LABELS[next]}.` });
+  };
   const viewerPerms = React.useMemo(() => getUserThresholdPermissions(currentUser), [currentUser]);
 
   // Unified cross-category inventory list for Global Critical Stock Threshold Management
@@ -569,7 +604,7 @@ export function AdminConsoleView({
       return [
         u.full_name || '',
         u.role_title || '',
-        u.is_active === 0 && !isSuperAdminUser(u) ? 'Deactivated' : 'Active',
+        u.is_active === 0 && !isSuperAdminUser(u) ? (accountStatusOf(u) === 'suspended' ? 'Suspended' : 'Deactivated') : 'Active',
         u.place || '',
         u.unit_name || '',
         u.reports_to_role || '',
@@ -900,7 +935,7 @@ export function AdminConsoleView({
                             }`}
                           >
                             <span className={`w-1.5 h-1.5 rounded-full ${isActive ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-                            {isActive ? 'Active' : 'Deactivated'}
+                            {isActive ? 'Active' : accountStatusOf(u) === 'suspended' ? 'Suspended' : 'Deactivated'}
                           </span>
                         )}
                         <span
@@ -1352,18 +1387,34 @@ export function AdminConsoleView({
                       </h4>
                       {!isSuperAdminUser(selectedMemberDetail) && (
                         <span
+                          data-account-status={accountStatusOf(selectedMemberDetail)}
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border leading-none ${
-                            selectedMemberDetail.is_active !== 0
+                            accountStatusOf(selectedMemberDetail) === 'active'
                               ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : accountStatusOf(selectedMemberDetail) === 'suspended'
+                              ? 'bg-rose-50 text-rose-700 border-rose-200'
                               : 'bg-slate-100 text-slate-600 border-slate-300'
                           }`}
                         >
                           <span
                             className={`w-1.5 h-1.5 rounded-full ${
-                              selectedMemberDetail.is_active !== 0 ? 'bg-emerald-500' : 'bg-slate-400'
+                              accountStatusOf(selectedMemberDetail) === 'active'
+                                ? 'bg-emerald-500'
+                                : accountStatusOf(selectedMemberDetail) === 'suspended'
+                                ? 'bg-rose-500'
+                                : 'bg-slate-400'
                             }`}
                           />
-                          {selectedMemberDetail.is_active !== 0 ? 'Active' : 'Deactivated'}
+                          {ACCOUNT_STATUS_LABELS[accountStatusOf(selectedMemberDetail)]}
+                        </span>
+                      )}
+                      {viewingOtherSuperAdmin && (
+                        <span
+                          data-peer-protected-badge
+                          title="Protected: Peer Super Admin accounts cannot be edited"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border leading-none bg-amber-50 text-amber-800 border-amber-200"
+                        >
+                          <Lock className="w-3 h-3" /> Protected
                         </span>
                       )}
                     </div>
@@ -1392,6 +1443,28 @@ export function AdminConsoleView({
                     <span>{editProfileNotice}</span>
                   </div>
                 )}
+
+                {/* Account & organisation details (fields shared with Create / Edit User) */}
+                <div className="rounded-xl bg-slate-50/70 px-4 py-3 space-y-1.5" data-account-details>
+                  <div className="text-xs font-bold text-slate-800 mb-1">Account &amp; Organisation</div>
+                  {[
+                    ['Email', selectedMemberDetail.email],
+                    ['Employee ID', selectedMemberDetail.employee_id],
+                    ['Role Category', selectedMemberDetail.role_category],
+                    ['Unit / Location', selectedMemberDetail.unit_name || selectedMemberDetail.unit_id],
+                    ['Reports To', selectedMemberDetail.reports_to_role],
+                    ['Language', selectedMemberDetail.language],
+                    ['Status Reason', accountStatusOf(selectedMemberDetail) !== 'active' ? selectedMemberDetail.status_reason : ''],
+                    ['Sign-in', Number(selectedMemberDetail.must_change_password) === 1 ? 'Must set a new password at next sign-in' : '']
+                  ]
+                    .filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== '')
+                    .map(([k, v]) => (
+                      <div key={k} className="grid grid-cols-[110px_1fr] gap-2 text-xs">
+                        <span className="text-slate-500">{k}:</span>
+                        <span className="text-slate-800 font-medium break-words">{String(v)}</span>
+                      </div>
+                    ))}
+                </div>
 
                 {/* Critical Stock Threshold RBAC Permissions Summary Box */}
                 {(() => {
@@ -1532,28 +1605,74 @@ export function AdminConsoleView({
 
                 {viewingOtherSuperAdmin && <SuperAdminRoleLockNotice />}
 
+                {viewerIsSuperAdmin && <UserChangeHistory userId={selectedMemberDetail.id} />}
+
                 {/* Bottom Action Buttons: Activate/Deactivate (Non-Super-Admin Only) + Edit Profile & Delete User */}
                 <div className="space-y-2.5 pt-2 border-t border-slate-100">
-                  {!isSuperAdminUser(selectedMemberDetail) && (
-                    <button
-                      type="button"
-                      disabled={togglingUserId === selectedMemberDetail.id}
-                      onClick={() => handleToggleAccountStatus(selectedMemberDetail)}
-                      className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
-                        selectedMemberDetail.is_active !== 0
-                          ? 'border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900'
-                          : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs'
-                      }`}
-                    >
-                      <Power className="w-3.5 h-3.5" />
-                      <span>
-                        {togglingUserId === selectedMemberDetail.id
-                          ? 'Updating Account Status...'
-                          : selectedMemberDetail.is_active !== 0
-                          ? 'Deactivate Account'
-                          : 'Activate Account'}
-                      </span>
-                    </button>
+                  {!isSuperAdminUser(selectedMemberDetail) && viewerIsSuperAdmin && (
+                    <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2" data-account-status-panel>
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                        <Power className="w-3.5 h-3.5 text-[#0F3460]" />
+                        Account Status
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Account status">
+                        {['active', 'inactive', 'suspended'].map((st) => {
+                          const current = accountStatusOf(selectedMemberDetail);
+                          const chosen = (statusDraft.status || current) === st;
+                          return (
+                            <button
+                              key={st}
+                              type="button"
+                              role="radio"
+                              aria-checked={chosen}
+                              data-status-option={st}
+                              onClick={() => setStatusDraft((p) => ({ ...p, status: st, error: '', notice: '' }))}
+                              className={`py-1.5 rounded-lg border text-[11px] font-bold transition-colors cursor-pointer ${
+                                chosen
+                                  ? st === 'active'
+                                    ? 'bg-emerald-600 border-emerald-600 text-white'
+                                    : st === 'suspended'
+                                    ? 'bg-rose-600 border-rose-600 text-white'
+                                    : 'bg-slate-700 border-slate-700 text-white'
+                                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              {ACCOUNT_STATUS_LABELS[st]}
+                              {current === st ? ' (current)' : ''}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {statusDraft.status && statusDraft.status !== accountStatusOf(selectedMemberDetail) && (
+                        <>
+                          {statusDraft.status !== 'active' && (
+                            <input
+                              type="text"
+                              data-status-reason
+                              maxLength={500}
+                              value={statusDraft.reason}
+                              onChange={(e) => setStatusDraft((p) => ({ ...p, reason: e.target.value, error: '' }))}
+                              placeholder={statusDraft.status === 'suspended' ? 'Reason for suspension (required)' : 'Reason (optional)'}
+                              className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
+                            />
+                          )}
+                          <button
+                            type="button"
+                            data-status-apply
+                            disabled={statusDraft.busy}
+                            onClick={handleApplyStatus}
+                            className="w-full py-2 rounded-lg bg-[#0F3460] hover:bg-[#143d73] disabled:opacity-50 text-[11px] font-bold text-white cursor-pointer"
+                          >
+                            {statusDraft.busy ? 'Updating…' : `Set account to ${ACCOUNT_STATUS_LABELS[statusDraft.status]}`}
+                          </button>
+                          {statusDraft.status !== 'active' && (
+                            <p className="text-[10px] text-slate-500">The person is signed out at once and cannot sign in until the account is set to Active.</p>
+                          )}
+                        </>
+                      )}
+                      {statusDraft.error && <p className="text-[11px] font-semibold text-rose-700">{statusDraft.error}</p>}
+                      {statusDraft.notice && <p className="text-[11px] font-semibold text-emerald-700">{statusDraft.notice}</p>}
+                    </div>
                   )}
 
                   <div className="grid grid-cols-2 gap-3">
@@ -1597,9 +1716,14 @@ export function AdminConsoleView({
                         setShowConfirmPwd(false);
                         setIsEditingMember(true);
                       }}
-                      className="py-2.5 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800 transition-colors cursor-pointer"
+                      disabled={viewingOtherSuperAdmin}
+                      aria-disabled={viewingOtherSuperAdmin || undefined}
+                      data-edit-profile-button
+                      title={viewingOtherSuperAdmin ? 'Protected: Peer Super Admin accounts cannot be edited' : undefined}
+                      className="py-2.5 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800 transition-colors cursor-pointer disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5"
                     >
-                      Edit Profile
+                      {viewingOtherSuperAdmin && <Lock className="w-3.5 h-3.5" />}
+                      {viewingOtherSuperAdmin ? 'Edit Profile (Protected)' : 'Edit Profile'}
                     </button>
                     {!isSuperAdminUser(selectedMemberDetail) && (
                         <button
@@ -1871,6 +1995,11 @@ export function AdminConsoleView({
                     }
                   }
                   if (onUpdateUser && editMemberForm) {
+                    const sharedProblem = userFormProblem(editMemberForm, { mode: 'edit' });
+                    if (sharedProblem) {
+                      setEditProfileError(sharedProblem);
+                      return;
+                    }
                     const editIdValidation = validateIdProof(
                       editMemberForm.id_type,
                       editMemberForm.id_number,
@@ -2009,8 +2138,8 @@ export function AdminConsoleView({
                     <input
                       type="text"
                       list="rbac-role-title-presets"
-                      readOnly={editingOtherSuperAdmin}
-                      disabled={editingOtherSuperAdmin}
+                      readOnly={editingOtherSuperAdmin || !viewerIsSuperAdmin}
+                      disabled={editingOtherSuperAdmin || !viewerIsSuperAdmin}
                       aria-readonly={editingOtherSuperAdmin || undefined}
                       data-sa-locked-field={editingOtherSuperAdmin ? 'role_title' : undefined}
                       title={editingOtherSuperAdmin ? SA_ROLE_PROTECTED_TOOLTIP : undefined}
@@ -2064,11 +2193,11 @@ export function AdminConsoleView({
                     </label>
                     <select
                       value={editMemberForm.unit_id || ''}
-                      disabled={editingOtherSuperAdmin}
+                      disabled={editingOtherSuperAdmin || !viewerIsSuperAdmin}
                       data-sa-locked-field={editingOtherSuperAdmin ? 'unit_id' : undefined}
                       title={editingOtherSuperAdmin ? SA_ROLE_PROTECTED_TOOLTIP : undefined}
                       onChange={(e) => {
-                        if (editingOtherSuperAdmin) return;
+                        if (editingOtherSuperAdmin || !viewerIsSuperAdmin) return;
                         const unitMap = {
                           'U-HQ-EXEC': 'Headquarters & Executive Office',
                           'U-GODOWN-FG': 'Main Godown — Finished Goods (FG)',
@@ -2130,8 +2259,8 @@ export function AdminConsoleView({
                     <input
                       type="text"
                       value={editMemberForm.role_category || ''}
-                      readOnly={editingOtherSuperAdmin}
-                      disabled={editingOtherSuperAdmin}
+                      readOnly={editingOtherSuperAdmin || !viewerIsSuperAdmin}
+                      disabled={editingOtherSuperAdmin || !viewerIsSuperAdmin}
                       data-sa-locked-field={editingOtherSuperAdmin ? 'role_category' : undefined}
                       title={editingOtherSuperAdmin ? SA_ROLE_PROTECTED_TOOLTIP : undefined}
                       onChange={(e) =>
@@ -2217,6 +2346,14 @@ export function AdminConsoleView({
                     />
                   </div>
                 </div>
+                {/* Remaining Create User fields: the edit form exposes every one of them */}
+                <UserProfileParityFields
+                  form={editMemberForm}
+                  setForm={setEditMemberForm}
+                  canEditPrivileged={viewerIsSuperAdmin}
+                  onError={setEditProfileError}
+                />
+
                 {/* GOVERNMENT ID CARD TYPE & NUMBER */}
                 {(() => {
                   const editIdMeta = getIdTypeMeta(editMemberForm.id_type);
@@ -2438,6 +2575,20 @@ export function AdminConsoleView({
                       </div>
                     </div>
                   </div>
+                  {viewerIsSuperAdmin && editMemberForm.id !== currentUser?.id && (
+                    <label className="flex items-start gap-2 text-[11px] text-slate-700 cursor-pointer" data-force-change-toggle>
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={Number(editMemberForm.must_change_password) === 1 || editMemberForm.must_change_password === true}
+                        onChange={(e) => setEditMemberForm((prev) => ({ ...prev, must_change_password: e.target.checked }))}
+                      />
+                      <span>
+                        <strong>Require a new password at next sign-in.</strong> The password above (or the current one) then works
+                        once; the person must choose their own before doing anything else.
+                      </span>
+                    </label>
+                  )}
                 </div>
                 )}
 
